@@ -1,0 +1,34 @@
+name: ci
+
+on:
+  push:
+    branches: [main, "build/**"]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: trellis
+          POSTGRES_PASSWORD: trellis
+          POSTGRES_DB: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U trellis"
+          --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      TRELLIS_TEST_DB_URL: postgres://trellis:trellis@localhost:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get install -y postgresql-client
+      - run: make gen-check
+      - run: make lint
+      - run: make build
+      - run: make test
+      - run: make e2e

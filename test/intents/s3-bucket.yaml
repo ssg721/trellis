@@ -1,0 +1,72 @@
+# s3-bucket: one private S3 bucket. Public access is always blocked, and
+# objects expire after retention_days. Version 2 adds encryption with the
+# team's own KMS key and a data classification.
+#
+# The resources are listed here, so the default compiler handles it.
+schema: trellis/template@1
+name: s3-bucket
+owners: [platform]
+graph_type: aws
+
+versions:
+  1:
+    status: deprecated
+    roles: { default: aws }
+    vars:
+      retention_days: { type: integer, minimum: 1, title: Days to keep objects }
+    resources:
+      bucket:
+        type: AWS::S3::Bucket
+        stateful: true
+        properties:
+          PublicAccessBlockConfiguration:
+            BlockPublicAcls: true
+            BlockPublicPolicy: true
+            IgnorePublicAcls: true
+            RestrictPublicBuckets: true
+          LifecycleConfiguration:
+            Rules:
+              - { Id: expire, Status: Enabled, ExpirationInDays: "${vars.retention_days}" }
+        locked: [PublicAccessBlockConfiguration]
+    outputs:
+      bucket_arn: "${bucket.Arn}"
+
+  2:
+    status: active
+    roles: { default: aws }
+    vars:
+      retention_days: { type: integer, minimum: 1, title: Days to keep objects }
+      data_classification:
+        type: string
+        enum: [internal, confidential, restricted]
+        default: internal
+        dimension: true
+        title: Data classification
+      kms_key: { type: string, secret: true, title: Vault reference to the KMS key that encrypts objects }
+    resources:
+      bucket:
+        type: AWS::S3::Bucket
+        stateful: true
+        properties:
+          PublicAccessBlockConfiguration:
+            BlockPublicAcls: true
+            BlockPublicPolicy: true
+            IgnorePublicAcls: true
+            RestrictPublicBuckets: true
+          BucketEncryption:
+            ServerSideEncryptionConfiguration:
+              - ServerSideEncryptionByDefault: { SSEAlgorithm: "aws:kms", KMSMasterKeyID: "${vars.kms_key}" }
+                BucketKeyEnabled: true
+          VersioningConfiguration: { Status: Enabled }
+          LifecycleConfiguration:
+            Rules:
+              - { Id: expire, Status: Enabled, ExpirationInDays: "${vars.retention_days}" }
+        locked: [PublicAccessBlockConfiguration, BucketEncryption]
+        tags:
+          data-classification: "${vars.data_classification}"
+        dimensions:
+          data_classification: "${vars.data_classification}"
+    outputs:
+      bucket_arn: "${bucket.Arn}"
+    migrations:
+      - from: 1

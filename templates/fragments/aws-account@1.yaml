@@ -1,0 +1,28 @@
+# aws/account@1: the caller names the AWS account and region.
+# Owned by the platform team. Templates import it pinned: imports: [aws/account@1].
+#
+# What a team may name is still limited: by the team's allowlist in Trellis
+# (team_targets), and by the accounts the AWS provider can sign in to.
+schema: trellis/fragment@1
+name: aws/account
+version: 1
+owners: [platform]
+
+vars:
+  account:
+    type: string
+    pattern: '^[0-9]{12}$'
+    immutable: true
+    dimension: true
+    title: AWS account number
+  region:
+    type: string
+    pattern: '^[a-z]{2}(-[a-z]+)+-[0-9]$'
+    immutable: true
+    dimension: true
+    title: AWS region, such as us-east-1
+
+# The vars are the target, as they are.
+placement:
+  resolver: trellis/direct@1
+  vars: [account, region]

@@ -1,0 +1,25 @@
+schema: trellis/template@1
+name: broken
+owners: [platform]
+graph_type: demo
+versions:
+  1:
+    status: active
+    roles: { default: fake }
+    vars:
+      size: { type: integer, minimum: 10, default: 3 }
+      tier: { type: string }
+    resources:
+      a:
+        type: Fake::A
+        properties:
+          X: "${vars.nope}"
+          Y: "${b.Out}"
+          Z: "${env.region}"
+      b:
+        type: Fake::B
+        role: consumer
+        properties:
+          W: "${a.Out}"
+    outputs:
+      arn: "${missing.Arn}"

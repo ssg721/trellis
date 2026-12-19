@@ -1,0 +1,187 @@
+{
+ "typeName": "AWS::S3::Bucket",
+ "primaryIdentifier": [
+  "/properties/BucketName"
+ ],
+ "createOnlyProperties": [
+  "/properties/BucketName",
+  "/properties/BucketNamePrefix",
+  "/properties/BucketNamespace"
+ ],
+ "readOnlyProperties": [
+  "/properties/Arn",
+  "/properties/DomainName",
+  "/properties/DualStackDomainName",
+  "/properties/RegionalDomainName",
+  "/properties/MetadataTableConfiguration/S3TablesDestination/TableNamespace",
+  "/properties/MetadataTableConfiguration/S3TablesDestination/TableArn",
+  "/properties/MetadataConfiguration/Destination",
+  "/properties/MetadataConfiguration/JournalTableConfiguration/TableName",
+  "/properties/MetadataConfiguration/JournalTableConfiguration/TableArn",
+  "/properties/MetadataConfiguration/InventoryTableConfiguration/TableName",
+  "/properties/MetadataConfiguration/InventoryTableConfiguration/TableArn",
+  "/properties/MetadataConfiguration/AnnotationTableConfiguration/TableName",
+  "/properties/MetadataConfiguration/AnnotationTableConfiguration/TableArn",
+  "/properties/WebsiteURL"
+ ],
+ "writeOnlyProperties": [
+  "/properties/AccessControl",
+  "/properties/BucketNamePrefix",
+  "/properties/BucketNamespace",
+  "/properties/MetadataConfiguration/JournalTableConfiguration/EncryptionConfiguration",
+  "/properties/MetadataConfiguration/InventoryTableConfiguration/EncryptionConfiguration",
+  "/properties/MetadataConfiguration/AnnotationTableConfiguration/EncryptionConfiguration",
+  "/properties/LifecycleConfiguration/Rules/*/NoncurrentVersionExpirationInDays",
+  "/properties/LifecycleConfiguration/Rules/*/NoncurrentVersionTransition",
+  "/properties/LifecycleConfiguration/Rules/*/Transition",
+  "/properties/ReplicationConfiguration/Rules/*/Prefix",
+  "/properties/LifecycleConfiguration/Rules/*/ExpiredObjectDeleteMarker"
+ ],
+ "tagging": {
+  "cloudFormationSystemTags": true,
+  "permissions": [
+   "s3:PutBucketTagging",
+   "s3:GetBucketTagging",
+   "s3:DeleteBucketTagging",
+   "s3:TagResource",
+   "s3:UntagResource",
+   "s3:ListTagsForResource"
+  ],
+  "tagOnCreate": true,
+  "tagProperty": "/properties/Tags",
+  "tagUpdatable": true,
+  "taggable": true
+ },
+ "properties": {
+  "AbacStatus": {
+   "type": "string"
+  },
+  "AccelerateConfiguration": {
+   "$ref": "#/definitions/AccelerateConfiguration"
+  },
+  "AccessControl": {
+   "type": "string"
+  },
+  "AnalyticsConfigurations": {
+   "type": "array",
+   "items": {
+    "$ref": "#/definitions/AnalyticsConfiguration"
+   },
+   "insertionOrder": true
+  },
+  "Arn": {
+   "$ref": "#/definitions/Arn"
+  },
+  "BucketEncryption": {
+   "$ref": "#/definitions/BucketEncryption"
+  },
+  "BucketName": {
+   "type": "string"
+  },
+  "BucketNamePrefix": {
+   "type": "string"
+  },
+  "BucketNamespace": {
+   "type": "string"
+  },
+  "CorsConfiguration": {
+   "$ref": "#/definitions/CorsConfiguration"
+  },
+  "DefaultStorageClass": {
+   "type": "string"
+  },
+  "DomainName": {
+   "type": "string"
+  },
+  "DualStackDomainName": {
+   "type": "string"
+  },
+  "IntelligentTieringConfigurations": {
+   "type": "array",
+   "items": {
+    "$ref": "#/definitions/IntelligentTieringConfiguration"
+   },
+   "insertionOrder": true
+  },
+  "InventoryConfigurations": {
+   "type": "array",
+   "items": {
+    "$ref": "#/definitions/InventoryConfiguration"
+   },
+   "insertionOrder": true
+  },
+  "LifecycleConfiguration": {
+   "$ref": "#/definitions/LifecycleConfiguration"
+  },
+  "LoggingConfiguration": {
+   "$ref": "#/definitions/LoggingConfiguration"
+  },
+  "MetadataConfiguration": {
+   "$ref": "#/definitions/MetadataConfiguration"
+  },
+  "MetadataTableConfiguration": {
+   "$ref": "#/definitions/MetadataTableConfiguration"
+  },
+  "MetricsConfigurations": {
+   "type": "array",
+   "items": {
+    "$ref": "#/definitions/MetricsConfiguration"
+   },
+   "insertionOrder": true
+  },
+  "NotificationConfiguration": {
+   "$ref": "#/definitions/NotificationConfiguration"
+  },
+  "ObjectLockConfiguration": {
+   "$ref": "#/definitions/ObjectLockConfiguration"
+  },
+  "ObjectLockEnabled": {
+   "type": "boolean"
+  },
+  "OwnershipControls": {
+   "$ref": "#/definitions/OwnershipControls"
+  },
+  "PublicAccessBlockConfiguration": {
+   "$ref": "#/definitions/PublicAccessBlockConfiguration"
+  },
+  "RegionalDomainName": {
+   "type": "string"
+  },
+  "ReplicationConfiguration": {
+   "$ref": "#/definitions/ReplicationConfiguration"
+  },
+  "Tags": {
+   "type": "array",
+   "items": {
+    "$ref": "#/definitions/Tag"
+   },
+   "insertionOrder": false
+  },
+  "VersioningConfiguration": {
+   "$ref": "#/definitions/VersioningConfiguration"
+  },
+  "WebsiteConfiguration": {
+   "$ref": "#/definitions/WebsiteConfiguration"
+  },
+  "WebsiteURL": {
+   "type": "string"
+  }
+ },
+ "definitions": {
+  "Tag": {
+   "type": "object",
+   "properties": {
+    "Key": {
+     "type": "string"
+    },
+    "Value": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "Key",
+    "Value"
+   ]
+  }
+ }
+}

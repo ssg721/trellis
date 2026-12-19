@@ -1,0 +1,102 @@
+{
+ "typeName": "AWS::EC2::VPCEndpoint",
+ "primaryIdentifier": [
+  "/properties/Id"
+ ],
+ "createOnlyProperties": [
+  "/properties/ServiceName",
+  "/properties/VpcEndpointType",
+  "/properties/VpcId",
+  "/properties/ServiceNetworkArn",
+  "/properties/ResourceConfigurationArn",
+  "/properties/ServiceRegion",
+  "/properties/DnsOptions/PrivateDnsPreference",
+  "/properties/DnsOptions/PrivateDnsSpecifiedDomains"
+ ],
+ "readOnlyProperties": [
+  "/properties/NetworkInterfaceIds",
+  "/properties/CreationTimestamp",
+  "/properties/DnsEntries",
+  "/properties/Id"
+ ],
+ "tagging": {
+  "cloudFormationSystemTags": true,
+  "permissions": [
+   "ec2:CreateTags",
+   "ec2:DeleteTags",
+   "ec2:DescribeVpcEndpoints"
+  ],
+  "tagOnCreate": true,
+  "tagProperty": "/properties/Tags",
+  "tagUpdatable": true,
+  "taggable": true
+ },
+ "required": [
+  "VpcId"
+ ],
+ "properties": {
+  "CreationTimestamp": {
+   "type": "string"
+  },
+  "DnsEntries": {
+   "type": "array",
+   "insertionOrder": false
+  },
+  "DnsOptions": {
+   "$ref": "#/definitions/DnsOptionsSpecification"
+  },
+  "Id": {
+   "type": "string"
+  },
+  "IpAddressType": {
+   "type": "string"
+  },
+  "NetworkInterfaceIds": {
+   "type": "array",
+   "insertionOrder": false
+  },
+  "PolicyDocument": {
+   "type": [
+    "string",
+    "object"
+   ]
+  },
+  "PrivateDnsEnabled": {
+   "type": "boolean"
+  },
+  "ResourceConfigurationArn": {
+   "type": "string"
+  },
+  "RouteTableIds": {
+   "type": "array",
+   "insertionOrder": false
+  },
+  "SecurityGroupIds": {
+   "type": "array",
+   "insertionOrder": false
+  },
+  "ServiceName": {
+   "type": "string"
+  },
+  "ServiceNetworkArn": {
+   "type": "string"
+  },
+  "ServiceRegion": {
+   "type": "string"
+  },
+  "SubnetIds": {
+   "type": "array",
+   "insertionOrder": false
+  },
+  "Tags": {
+   "type": "array",
+   "insertionOrder": false
+  },
+  "VpcEndpointType": {
+   "type": "string"
+  },
+  "VpcId": {
+   "type": "string"
+  }
+ }
+}

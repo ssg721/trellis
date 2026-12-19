@@ -1,0 +1,1056 @@
+openapi: 3.1.0
+
+info:
+  title: Trellis API
+  version: 0.1.0
+  description: |
+    Teams declare what they want as an **intent**: a request to realise one
+    version of an **intent type**. Trellis stores it straight away and builds
+    the resources in the background.
+
+    A request carries only the envelope (`definition`, `version`, `team`,
+    `name`) and `vars`. What goes inside `vars` is the intent type's contract,
+    checked at runtime against the version's `vars` schema.
+    Callers never send resources, placement, tags or dimensions.
+
+    This spec describes only what is served today.
+    Operational endpoints such as `/healthz` are outside it.
+
+paths:
+  /v1/intents:
+    get:
+      operationId: listIntents
+      summary: List intents
+      description: |
+        Live intents, in a stable order, filtered by any of `definition`, `team`,
+        `status` and `dimensions[key]=value` (all must match). Deleted intents
+        aren't listed. Page with `limit` and `after`.
+
+        `sort=recent` puts the last changed first. An intent that changes
+        while you page moves to the front, so a later page may miss it.
+      parameters:
+        - name: definition
+          in: query
+          schema:
+            $ref: '#/components/schemas/Name'
+        - name: team
+          in: query
+          schema:
+            $ref: '#/components/schemas/Name'
+        - name: status
+          in: query
+          description: 'One status or several: `status=pending&status=blocked` lists both.'
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/IntentStatus'
+        - name: sort
+          in: query
+          description: '`id` is stable, for reading every intent. `recent` is last changed first, for people.'
+          schema:
+            $ref: '#/components/schemas/IntentSort'
+        - name: dimensions
+          in: query
+          description: 'Dimension values, such as `dimensions[data_classification]=confidential`.'
+          style: deepObject
+          explode: true
+          schema:
+            type: object
+            additionalProperties:
+              type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            maximum: 500
+            default: 100
+        - name: after
+          in: query
+          description: The `next` value of the previous page, with the same `sort`.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: One page of intents.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntentList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/Internal'
+    post:
+      operationId: createIntent
+      summary: Create an intent
+      description: |
+        Stores the intent and returns `202`. Provisioning runs in the
+        background; poll `GET /v1/intents/{id}` for progress.
+
+        - Leaving out `version` picks the latest active version and stores it
+          as a number.
+        - Defaults are filled and whole-number floats normalised before the
+          request is compared. An exact repeat of a live intent
+          returns `200` with that intent, even if its version has since been
+          deprecated.
+        - The same `team` and `name` with a different body is `409`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateIntentRequest'
+            examples:
+              pinnedVersion:
+                summary: With an explicit version (recommended for clients that retry)
+                value:
+                  definition: s3-bucket
+                  version: 2
+                  team: payments
+                  name: ledger-logs
+                  vars:
+                    retention_days: 30
+                    kms_key: vault:secret/data/payments/kms#key
+              latestVersion:
+                summary: Without a version (the latest active one is stored)
+                value:
+                  definition: s3-bucket
+                  team: payments
+                  name: ledger-logs
+                  vars:
+                    retention_days: 30
+                    kms_key: vault:secret/data/payments/kms#key
+      responses:
+        '202':
+          description: A new intent was stored. Provisioning runs in the background.
+          headers:
+            Location:
+              $ref: '#/components/headers/Location'
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Intent'
+              examples:
+                created:
+                  $ref: '#/components/examples/NewIntent'
+        '200':
+          description: An exact repeat of a live intent. Nothing new was stored; this is that intent.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Intent'
+              examples:
+                existing:
+                  $ref: '#/components/examples/NewIntent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /v1/intents/{id}:
+    get:
+      operationId: getIntent
+      summary: Get an intent
+      description: The intent's vars (secrets masked), version, status, generations and, once ready, its outputs.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The intent's id.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The intent.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Intent'
+              examples:
+                pending:
+                  $ref: '#/components/examples/NewIntent'
+        '400':
+          $ref: '#/components/responses/MalformedPath'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+    put:
+      operationId: replaceIntent
+      summary: Replace an intent's spec
+      description: |
+        Replaces the whole spec and returns `202`; the change is applied in the
+        background, and only resources whose desired state changed are touched.
+        `If-Match` must carry the intent's current `ETag`.
+
+        - `definition`, `team` and `name` can't change, nor vars the intent type
+          marks immutable (`IMMUTABLE_FIELD`).
+        - Leaving out `version` keeps the current one. Moving to
+          another version needs a migration (`NO_MIGRATION_PATH` for now).
+        - A body that changes nothing returns `200` and bumps nothing.
+      parameters:
+        - $ref: '#/components/parameters/IntentId'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateIntentRequest'
+      responses:
+        '202':
+          description: The new spec was stored. It is applied in the background.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Intent'
+        '200':
+          description: The body changes nothing. The intent as it is.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Intent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '500':
+          $ref: '#/components/responses/Internal'
+    delete:
+      operationId: deleteIntent
+      summary: Delete an intent
+      description: |
+        Returns `202` and tears the intent's resources down in the background,
+        in reverse dependency order. The intent shows `deleting` until its last
+        resource is gone; then it is no longer found. `If-Match` must carry the
+        intent's current `ETag`. Deleting an intent that is already being
+        deleted changes nothing. An intent that owns a shared resource other
+        intents still use can't be deleted until they leave (`RESOURCE_IN_USE`).
+      parameters:
+        - $ref: '#/components/parameters/IntentId'
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '202':
+          description: Teardown started, or was already running.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Intent'
+        '400':
+          $ref: '#/components/responses/MalformedPath'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /v1/intents/{id}/retries:
+    post:
+      operationId: retryIntent
+      summary: Retry an intent's blocked resources
+      description: |
+        Resources blocked by an `action_required` error, such as a quota or a
+        missing permission, are retried every 30 minutes. After fixing the
+        cause, call this to retry them now. Returns `202`; poll the intent for
+        progress. Failed resources (`invalid`) aren't retried: only a new spec
+        fixes them.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The intent's id.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '202':
+          description: Blocked resources will be retried now. The intent as it is.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Intent'
+        '400':
+          $ref: '#/components/responses/MalformedPath'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /v1/resources:
+    get:
+      operationId: listResources
+      summary: List resources (operators)
+      description: |
+        Live resources across all graphs, filtered by any of `provider`,
+        `type`, `phase`, `definition` and `team` (of an intent using it), and
+        `dimensions[key]=value`. For operators: unlike intents, resources show
+        targets and cloud ids.
+      parameters:
+        - name: provider
+          in: query
+          schema:
+            type: string
+        - name: type
+          in: query
+          schema:
+            type: string
+        - name: phase
+          in: query
+          schema:
+            $ref: '#/components/schemas/Phase'
+        - name: definition
+          in: query
+          schema:
+            $ref: '#/components/schemas/Name'
+        - name: team
+          in: query
+          schema:
+            $ref: '#/components/schemas/Name'
+        - name: dimensions
+          in: query
+          style: deepObject
+          explode: true
+          schema:
+            type: object
+            additionalProperties:
+              type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            maximum: 500
+            default: 100
+        - name: after
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: One page of resources.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /v1/resources/{id}:
+    get:
+      operationId: getResource
+      summary: Get one resource (operators)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The resource.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Resource'
+        '400':
+          $ref: '#/components/responses/MalformedPath'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /v1/graph:
+    get:
+      operationId: getGraph
+      summary: The live graph of one graph type (operators)
+      parameters:
+        - name: graph_type
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Live nodes and edges.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Graph'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /v1/intent-definitions:
+    get:
+      operationId: listIntentDefinitions
+      summary: List intent types and their versions
+      description: |
+        Every published version of every intent type, by name, newest
+        version first. Only `active` versions take new intents.
+      responses:
+        '200':
+          description: The catalog.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntentDefinitionList'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /v1/intent-definitions/{name}/versions/{version}:
+    get:
+      operationId: getIntentDefinitionVersion
+      summary: Get one version of an intent type
+      description: The contract callers fill in (`vars`) and what they get back (`outputs`), as JSON Schemas.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: The intent type.
+          schema:
+            $ref: '#/components/schemas/Name'
+        - name: version
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Version'
+      responses:
+        '200':
+          description: The version's contract.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntentDefinitionVersion'
+              examples:
+                demoBucket:
+                  $ref: '#/components/examples/S3BucketV2'
+        '400':
+          $ref: '#/components/responses/MalformedPath'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+
+components:
+  parameters:
+    IntentId:
+      name: id
+      in: path
+      required: true
+      description: The intent's id.
+      schema:
+        type: string
+        format: uuid
+    IfMatch:
+      name: If-Match
+      in: header
+      description: The intent's current `ETag`. Required; checked by the API (`428` without it, `412` if stale).
+      schema:
+        type: string
+
+  # Free-form JSON (vars, outputs, contracts) carries `x-go-type: json.RawMessage`.
+  # The generated Go code then keeps it as raw bytes instead of decoding numbers
+  # into float64, which would corrupt large integers before the API normalises
+  # them. Other tools ignore x- fields.
+  schemas:
+    Name:
+      description: |
+        Lowercase letters, digits and `-`. Starts with a letter, ends with a
+        letter or digit, at most 63 characters (a DNS label). Used for intent
+        types, teams and intent names.
+      type: string
+      minLength: 1
+      maxLength: 63
+      pattern: '^[a-z]([a-z0-9-]*[a-z0-9])?$'
+
+    Version:
+      description: A version of an intent type.
+      type: integer
+      format: int32
+      minimum: 1
+
+    Generation:
+      type: integer
+      format: int64
+      minimum: 0
+
+    CreateIntentRequest:
+      description: The envelope. No other fields are allowed.
+      type: object
+      additionalProperties: false
+      required: [definition, team, name, vars]
+      properties:
+        definition:
+          $ref: '#/components/schemas/Name'
+        version:
+          $ref: '#/components/schemas/Version'
+        team:
+          $ref: '#/components/schemas/Name'
+        name:
+          $ref: '#/components/schemas/Name'
+        vars:
+          description: The intent type's contract. Checked at runtime against the version's `vars` schema.
+          type: object
+          x-go-type: json.RawMessage  # kept as raw JSON bytes; see the note under components
+
+    IntentStatus:
+      type: string
+      enum: [pending, ready, blocked, failed, deleting]
+
+    IntentSort:
+      type: string
+      enum: [id, recent]
+      default: id
+
+    Intent:
+      description: An intent as stored. Never contains resolved targets, account IDs or resources.
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - definition
+        - version
+        - team
+        - name
+        - vars
+        - dimensions
+        - status
+        - ready
+        - generation
+        - compiled_generation
+        - realized_generation
+        - outputs
+        - errors
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        definition:
+          $ref: '#/components/schemas/Name'
+        version:
+          $ref: '#/components/schemas/Version'
+        team:
+          $ref: '#/components/schemas/Name'
+        name:
+          $ref: '#/components/schemas/Name'
+        vars:
+          description: As stored, with defaults filled. Secret vars show as `***`.
+          type: object
+          x-go-type: json.RawMessage  # kept as raw JSON bytes; see the note under components
+        dimensions:
+          description: Queryable values, taken from vars the intent type marks as dimensions.
+          type: object
+          additionalProperties:
+            type: string
+        status:
+          $ref: '#/components/schemas/IntentStatus'
+        ready:
+          description: True when the three generations are equal and `outputs` is filled.
+          type: boolean
+        generation:
+          description: The latest spec asked for. Written by the API.
+          $ref: '#/components/schemas/Generation'
+        compiled_generation:
+          description: The latest spec written to the graph. Written by the compiler.
+          $ref: '#/components/schemas/Generation'
+        realized_generation:
+          description: The latest spec fully applied in the cloud. Written by the reconciler.
+          $ref: '#/components/schemas/Generation'
+        outputs:
+          description: What the intent type returns, once ready. Null until then.
+          type: [object, 'null']
+          x-go-type: json.RawMessage  # kept as raw JSON bytes; see the note under components
+        errors:
+          description: |
+            Why the intent isn't ready, if its resources hit errors. Empty when
+            there are none. Never names resources.
+          type: array
+          items:
+            $ref: '#/components/schemas/IntentError'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    IntentError:
+      description: |
+        One classified error. `transient` is retried
+        automatically; `action_required` leaves the intent `blocked` until it is
+        retried (every 30 minutes, or `POST /retries`); `invalid` leaves it
+        `failed` until a new spec arrives.
+      type: object
+      additionalProperties: false
+      required: [class, code, message]
+      properties:
+        class:
+          type: string
+          enum: [transient, action_required, invalid]
+        code:
+          type: string
+        message:
+          type: string
+
+    IntentList:
+      type: object
+      additionalProperties: false
+      required: [items, next]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Intent'
+        next:
+          description: Pass as `after` for the next page. Null on the last page.
+          type: [string, 'null']
+
+    Phase:
+      description: Where a resource is (`deleting` waits to be removed from the cloud).
+      type: string
+      enum: [pending, ready, blocked, failed, deleting]
+
+    Resource:
+      description: One live resource, as operators see it.
+      type: object
+      additionalProperties: false
+      required: [id, graph_type, provider, type, kind, phase, target, dimensions, outputs, external_id, since_version, owner, consumers, errors]
+      properties:
+        id:
+          type: string
+          format: uuid
+        graph_type:
+          type: string
+        provider:
+          type: string
+        type:
+          type: string
+        kind:
+          type: string
+          enum: [managed, lookup]
+        phase:
+          $ref: '#/components/schemas/Phase'
+        target:
+          type: object
+          x-go-type: json.RawMessage  # kept as raw JSON bytes; see the note under components
+        dimensions:
+          type: object
+          x-go-type: json.RawMessage  # kept as raw JSON bytes; see the note under components
+        outputs:
+          type: object
+          x-go-type: json.RawMessage  # kept as raw JSON bytes; see the note under components
+        external_id:
+          type: [string, 'null']
+        since_version:
+          description: The graph version that wrote this version of the resource.
+          type: integer
+          format: int32
+        owner:
+          description: The intent that owns it.
+          type: string
+          format: uuid
+        consumers:
+          description: Intents that share it.
+          type: array
+          items:
+            type: string
+            format: uuid
+        errors:
+          type: array
+          items:
+            $ref: '#/components/schemas/IntentError'
+
+    ResourceList:
+      type: object
+      additionalProperties: false
+      required: [items, next]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Resource'
+        next:
+          type: [string, 'null']
+
+    Graph:
+      type: object
+      additionalProperties: false
+      required: [graph_type, version, nodes, edges]
+      properties:
+        graph_type:
+          type: string
+        version:
+          type: integer
+          format: int32
+        nodes:
+          type: array
+          items:
+            $ref: '#/components/schemas/GraphNode'
+        edges:
+          type: array
+          items:
+            $ref: '#/components/schemas/GraphEdge'
+
+    GraphNode:
+      type: object
+      additionalProperties: false
+      required: [id, provider, type, kind, phase, owner, members]
+      properties:
+        id:
+          type: string
+          format: uuid
+        provider:
+          type: string
+        type:
+          type: string
+        kind:
+          type: string
+        phase:
+          $ref: '#/components/schemas/Phase'
+        owner:
+          type: string
+          format: uuid
+        members:
+          description: Intents using the node, the owner included.
+          type: integer
+          format: int32
+
+    GraphEdge:
+      type: object
+      additionalProperties: false
+      required: [from, to]
+      properties:
+        from:
+          description: The node that depends ...
+          type: string
+          format: uuid
+        to:
+          description: ... on this one.
+          type: string
+          format: uuid
+
+    IntentDefinitionVersionStatus:
+      type: string
+      enum: [active, deprecated, retired]
+
+    IntentDefinitionList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/IntentDefinitionSummary'
+
+    IntentDefinitionSummary:
+      type: object
+      additionalProperties: false
+      required: [name, version, status]
+      properties:
+        name:
+          $ref: '#/components/schemas/Name'
+        version:
+          $ref: '#/components/schemas/Version'
+        status:
+          $ref: '#/components/schemas/IntentDefinitionVersionStatus'
+
+    IntentDefinitionVersion:
+      type: object
+      additionalProperties: false
+      required: [name, version, status, vars, outputs, content_hash]
+      properties:
+        name:
+          $ref: '#/components/schemas/Name'
+        version:
+          $ref: '#/components/schemas/Version'
+        status:
+          $ref: '#/components/schemas/IntentDefinitionVersionStatus'
+        vars:
+          description: The JSON Schema (2020-12) that a request's `vars` must satisfy.
+          type: object
+          x-go-type: json.RawMessage  # kept as raw JSON bytes; see the note under components
+        outputs:
+          description: The JSON Schema (2020-12) of the intent's `outputs` once ready.
+          type: object
+          x-go-type: json.RawMessage  # kept as raw JSON bytes; see the note under components
+        content_hash:
+          description: A hash of the published version. It never changes, because published versions never change.
+          type: string
+
+    ErrorCode:
+      description: Every error code the API returns today. A new code is a change to this spec.
+      type: string
+      enum:
+        - INVALID_REQUEST
+        - DEFINITION_DEPRECATED
+        - IMMUTABLE_FIELD
+        - NO_MIGRATION_PATH
+        - NAME_CONFLICT
+        - SHARED_RESOURCE_CONFLICT
+        - RESOURCE_IN_USE
+        - INTENT_DELETING
+        - NOT_FOUND
+        - PRECONDITION_FAILED
+        - PRECONDITION_REQUIRED
+        - INTERNAL
+
+    ErrorDetail:
+      type: object
+      additionalProperties: false
+      required: [field, message]
+      properties:
+        field:
+          description: The envelope field or var involved, such as `team` or `vars.ports[0]`. Never a resource.
+          type: string
+        message:
+          type: string
+
+    Error:
+      description: The one error body every endpoint uses.
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message, details]
+          properties:
+            code:
+              $ref: '#/components/schemas/ErrorCode'
+            message:
+              type: string
+            details:
+              type: array
+              items:
+                $ref: '#/components/schemas/ErrorDetail'
+
+  headers:
+    Location:
+      description: The new intent's path.
+      schema:
+        type: string
+        format: uri-reference
+    ETag:
+      description: The intent's `generation`, quoted. Send it as `If-Match` when replacing the intent.
+      schema:
+        type: string
+        pattern: '^"[0-9]+"$'
+
+  responses:
+    BadRequest:
+      description: |
+        `INVALID_REQUEST`: the body or a query parameter is malformed, or
+        `vars` doesn't satisfy the contract. `DEFINITION_DEPRECATED`: a new
+        intent names a version that isn't active, or the intent type has no
+        active version. `IMMUTABLE_FIELD`: a `PUT` changes a field that can't
+        change. `NO_MIGRATION_PATH`: a `PUT` moves to a version it can't
+        migrate to.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            badVars:
+              summary: Vars that don't satisfy the contract
+              value:
+                error:
+                  code: INVALID_REQUEST
+                  message: vars do not satisfy s3-bucket@2
+                  details:
+                    - field: vars.retention_days
+                      message: must be an integer
+            deprecated:
+              summary: A new intent on a deprecated version
+              value:
+                error:
+                  code: DEFINITION_DEPRECATED
+                  message: s3-bucket@1 is deprecated; new intents must use an active version
+                  details:
+                    - field: version
+                      message: status is deprecated
+    MalformedPath:
+      description: '`INVALID_REQUEST`: a path parameter is malformed, such as an id that isn''t a uuid.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            malformedId:
+              summary: A malformed intent id
+              value:
+                error:
+                  code: INVALID_REQUEST
+                  message: id is not a valid uuid
+                  details:
+                    - field: id
+                      message: must be a uuid
+    NotFound:
+      description: '`NOT_FOUND`: nothing exists with this well-formed id, name or version.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            notFound:
+              value:
+                error:
+                  code: NOT_FOUND
+                  message: no intent 3f1e8a52-9a1b-4c7e-9d0a-2b6c4e8f1a7d
+                  details: []
+    Conflict:
+      description: |
+        `NAME_CONFLICT`: the team already has a live intent with this name and
+        a different body; `details` names what differs.
+        `SHARED_RESOURCE_CONFLICT`: a resource the intent type shares already
+        exists with a different configuration; the owner's wins, and
+        `details` names the vars that differ.
+        `RESOURCE_IN_USE`: the change would remove or re-key a shared resource
+        other intents still use.
+        `INTENT_DELETING`: the intent is being deleted; it can no longer change.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            conflict:
+              value:
+                error:
+                  code: NAME_CONFLICT
+                  message: team payments already has a live intent named ledger-logs with a different body
+                  details:
+                    - field: vars.retention_days
+                      message: differs from the live intent
+            shared:
+              value:
+                error:
+                  code: SHARED_RESOURCE_CONFLICT
+                  message: a resource this intent shares already exists with a different configuration; its owner's configuration wins
+                  details:
+                    - field: vars.cidr
+                      message: differs from the shared resource's owner
+    PreconditionFailed:
+      description: '`PRECONDITION_FAILED`: `If-Match` names an older generation. Read the intent again and retry.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    PreconditionRequired:
+      description: '`PRECONDITION_REQUIRED`: send the intent''s current `ETag` as `If-Match`.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Internal:
+      description: '`INTERNAL`: an unexpected error. Safe to retry.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            internal:
+              value:
+                error:
+                  code: INTERNAL
+                  message: unexpected error
+                  details: []
+
+  examples:
+    NewIntent:
+      summary: A new intent, not yet compiled
+      value:
+        id: 3f1e8a52-9a1b-4c7e-9d0a-2b6c4e8f1a7d
+        definition: s3-bucket
+        version: 2
+        team: payments
+        name: ledger-logs
+        vars:
+          retention_days: 30
+          data_classification: internal
+          kms_key: '***'
+        dimensions:
+          data_classification: internal
+        status: pending
+        ready: false
+        generation: 1
+        compiled_generation: 0
+        realized_generation: 0
+        outputs: null
+        errors: []
+        created_at: '2026-12-13T10:15:00Z'
+        updated_at: '2026-12-13T10:15:00Z'
+    S3BucketV2:
+      summary: The contract of s3-bucket version 2
+      value:
+        name: s3-bucket
+        version: 2
+        status: active
+        vars:
+          type: object
+          additionalProperties: false
+          required: [retention_days, kms_key]
+          properties:
+            retention_days:
+              type: integer
+              minimum: 1
+            data_classification:
+              type: string
+              enum: [internal, confidential, restricted]
+              default: internal
+            kms_key:
+              type: string
+              pattern: '^vault:'
+        outputs:
+          type: object
+          properties:
+            bucket_arn:
+              type: string
+        content_hash: 9b2c41e07f5d3a68c1e4f20a7b93d58e6c0f1a2b3c4d5e6f708192a3b4c5d6e7

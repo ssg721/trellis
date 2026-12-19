@@ -1,0 +1,71 @@
+# The whole of Trellis, with a pretend cloud: docker compose up --build
+# Then open http://localhost:8080/. For real AWS, see compose.aws.yaml.
+#
+# Nothing here has a login, so only your own machine can reach it.
+name: trellis
+
+x-trellis: &trellis
+  image: trellis
+  build: .
+  restart: unless-stopped
+  environment: &env
+    TRELLIS_DB_URL: postgres://trellis:trellis@db:5432/trellis?sslmode=disable
+  depends_on:
+    setup: { condition: service_completed_successfully }
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment: { POSTGRES_USER: trellis, POSTGRES_PASSWORD: trellis }
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck:
+      # Over TCP: while Postgres first sets itself up, it answers only locally.
+      test: pg_isready -h 127.0.0.1 -U trellis
+      interval: 1s
+      retries: 60
+
+  # Applies the schema if it isn't there, publishes the templates, and ends.
+  setup:
+    <<: *trellis
+    command: sh -c 'trellis-db setup && trellis-template load templates/*.yaml'
+    restart: "no"
+    depends_on:
+      db: { condition: service_healthy }
+
+  api:
+    <<: *trellis
+    command: trellis-api
+    environment: { <<: *env, TRELLIS_API_ADDR: ":8080", GOMEMLIMIT: 450MiB }
+    ports: ["127.0.0.1:${PORT:-8080}:8080"]
+    mem_limit: 512m
+
+  compiler:
+    <<: *trellis
+    command: trellis-compiler
+    environment: { <<: *env, GOMEMLIMIT: 225MiB }
+    mem_limit: 256m
+
+  reconciler:
+    <<: *trellis
+    command: trellis-reconciler
+    environment: { <<: *env, TRELLIS_PROVIDERS: "aws=http://provider:9100", GOMEMLIMIT: 225MiB }
+    networks: [default, cloud]
+    mem_limit: 256m
+
+  # The provider, on its own, with its own memory limit. The fake keeps its
+  # pretend cloud in the same Postgres.
+  provider:
+    <<: *trellis
+    command: trellis-provider-fake
+    environment:
+      TRELLIS_PROVIDER_ADDR: ":9100"
+      TRELLIS_FAKE_DB_URL: postgres://trellis:trellis@db:5432/trellis?sslmode=disable
+      GOMEMLIMIT: 225MiB
+    networks: [default, cloud]
+    mem_limit: 256m
+
+networks:
+  cloud:
+
+volumes:
+  db:

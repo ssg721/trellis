@@ -1,0 +1,24 @@
+# One DNS record, for tests of the AWS provider's own handlers.
+schema: trellis/template@1
+name: dns-record
+owners: [platform]
+graph_type: aws
+
+versions:
+  1:
+    status: active
+    roles: { default: aws }
+    vars:
+      host: { type: string }
+      address: { type: string }
+    resources:
+      record:
+        type: AWS::Route53::RecordSet
+        properties:
+          HostedZoneId: Z1
+          Name: "${vars.host}.example.com"
+          Type: A
+          TTL: 60
+          ResourceRecords: ["${vars.address}"]
+    outputs:
+      fqdn: "${record.Name}"

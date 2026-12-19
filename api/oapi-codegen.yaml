@@ -1,0 +1,10 @@
+# oapi-codegen settings for api/openapi.yaml. Run with `make gen`.
+# Needs oapi-codegen v2.8.0 or newer: the spec is OpenAPI 3.1.
+package: api
+output: internal/api/api.gen.go
+generate:
+  models: true            # Go structs for every schema
+  std-http-server: true   # routes on plain net/http (Go 1.22+ patterns)
+  strict-server: true     # one typed method per operation, typed responses and headers
+compatibility:
+  always-prefix-enum-values: true  # ErrorCodeNOTFOUND, IntentStatusPending: no clashes between enums

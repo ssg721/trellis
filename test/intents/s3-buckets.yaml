@@ -1,0 +1,45 @@
+# s3-buckets: one service's private S3 buckets. Each bucket keeps objects
+# for its own retention and writes access logs to a log bucket. Every
+# service that names the same log bucket shares it. Real S3 needs the log
+# bucket in the same account and region as the buckets.
+#
+# The resources depend on the vars (one bucket per entry of buckets), so a
+# Go compiler makes them: test/intents/s3buckets.
+schema: trellis/template@1
+name: s3-buckets
+owners: [platform]
+graph_type: aws
+imports: [org/placement@1]
+
+versions:
+  1:
+    status: active
+    compiler: s3-buckets@1
+    # data: the service's buckets. logs: the shared log bucket and its
+    # policy. The placement map says where each goes.
+    roles: { data: aws, logs: aws }
+    vars:
+      buckets:
+        type: object
+        title: The service's buckets, by name
+        minProperties: 1
+        propertyNames: { pattern: '^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$' }
+        additionalProperties:
+          type: object
+          additionalProperties: false
+          required: [retention_days]
+          properties:
+            retention_days: { type: integer, minimum: 1, title: Days to keep objects }
+            versioning: { type: boolean, title: Keep old versions of objects (default true) }
+      log_bucket:
+        type: string
+        pattern: '^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$'
+        title: The shared log bucket to write access logs to (made if nobody has it yet)
+      log_retention_days:
+        type: integer
+        minimum: 1
+        default: 90
+        title: Days to keep access logs (must match the log bucket's owner)
+    outputs:
+      bucket_arns: { type: object, title: Each bucket's ARN, by name }
+      log_bucket_arn: { type: string, title: The shared log bucket's ARN }

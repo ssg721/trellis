@@ -1,0 +1,135 @@
+# provider/aws
+
+**Makes real AWS resources.** It uses [Cloud Control](https://docs.aws.amazon.com/cloudcontrolapi/latest/userguide/what-is-cloudcontrolapi.html), AWS's one API for most resource types. So a new type needs no code here: what differs between types is read from AWS's own schema of the type. DNS records have [a handler of their own](#dns-records).
+
+> **Status:** tested against a strict stand-in for AWS (`awstest`), with VPC endpoints, DNS records, S3 buckets and bucket policies. Not yet run against a real account.
+
+## Try it
+
+It makes real resources, so use a sandbox account. Trellis never asks for your keys: sign in with the AWS CLI as usual.
+
+1. In your account, have: subnets with `private` in their Name tag, a security group, and a hosted zone.
+2. Set your zone as the default of `zone_name` in `templates/interface-endpoint.yaml`. Do it before the first start: a published version can't change.
+3. `AWS_PROFILE=sandbox make up-aws`, with your own profile's name.
+4. Open http://localhost:8080/ and make an `interface-endpoint`.
+5. Delete the intent when you're done. `make down` stops Trellis, but leaves what it made in AWS.
+
+**An interface endpoint costs money for every hour it exists**, in each Availability Zone.
+
+The profile needs:
+
+| Service | Permissions |
+|---|---|
+| `sts` | `GetCallerIdentity` |
+| `cloudformation` | `CreateResource`, `GetResource`, `UpdateResource`, `DeleteResource`, `GetResourceRequestStatus`, `DescribeType` |
+| `ec2` | `DescribeSubnets`, `DescribeSecurityGroups`, `DescribeVpcs`, `DescribeVpcEndpointServices`, `DescribeVpcEndpoints`, `CreateVpcEndpoint`, `ModifyVpcEndpoint`, `DeleteVpcEndpoints`, `CreateTags`, `DeleteTags` |
+| `route53` | `ListHostedZonesByName`, `GetHostedZone`, `ListResourceRecordSets`, `ChangeResourceRecordSets`, `GetChange` |
+
+If one is missing, the provider's log names it.
+
+## What it does
+
+| Call | In AWS |
+|---|---|
+| Create | Starts the create and answers "in progress". Asked again with the same token, AWS gives the same create, never a second one. |
+| Update | Reads the resource and sends only what differs. Settings AWS filled in, and other people's tags, stay. |
+| Read | Returns every property as an output, such as `Arn` |
+| Delete | Deletes it. A bucket with objects in it stays, and the intent says so. |
+
+## It only touches what is its own
+
+Every resource it makes has the tag `trellis:node_id`.
+
+| It finds | It does |
+|---|---|
+| Something with the name already, without our tag | Stops: `RESOURCE_ALREADY_EXISTS`. It never takes it over. |
+| Our resource, but the tag is gone | Stops: `RESOURCE_NOT_OURS`. It won't change or delete it. |
+| Credentials for another account | Stops before anything: `AWS_WRONG_ACCOUNT` |
+
+A bucket policy can't hold tags. If one exists when Trellis wants to make it, that counts as someone else's.
+
+## Finding what exists
+
+A template can look up these types by name. Nothing is ever changed on them.
+
+| Type | Ask with | Gives |
+|---|---|---|
+| `AWS::EC2::Subnet` | `name_contains`: a text in the Name tag, in any case. `one_per_zone` and `for_endpoint_service`: only subnets an endpoint can use | `Ids`, `VpcId`, `Names`, `AvailabilityZones` |
+| `AWS::EC2::SecurityGroup` | `names`: exact group names, all of which must exist. `vpc` | `Ids`, `VpcId` |
+| `AWS::Route53::HostedZone` | `name`: the exact name. `vpc`: if several zones have the name, the private one this VPC sees. `for_new_record`: stops with `DNS_NAME_TAKEN` if that name is in use, before anything is made for it | `Id`, `Name` |
+
+- **Subnets must all be in one VPC.** If the text fits subnets in two, it stops: `SUBNETS_IN_SEVERAL_VPCS`. Use a longer text.
+- **Subnets another account shares with this one** are left out: AWS allows no endpoints in them.
+- **A new subnet doesn't move an endpoint.** In each zone, the subnet in use stays while it still matches.
+- **Nothing found** is `blocked`, with a code that says what is missing. Trellis looks again every 30 minutes, or when you press Retry.
+
+To add a type, write a function in `lookup.go` and list it in `lookups`.
+
+## Interface endpoints
+
+`AWS::EC2::VPCEndpoint` goes through Cloud Control. It has two extra outputs, `DnsName` and `DnsHostedZoneId`: the endpoint's own name, in the two parts an alias record needs.
+
+**If the service's owner must accept the connection,** the intent may stay in progress until they do.
+
+## DNS records
+
+`AWS::Route53::RecordSet` talks to Route 53 directly. The properties are CloudFormation's:
+
+```yaml
+record:
+  type: AWS::Route53::RecordSet
+  properties:
+    HostedZoneId: "${vars.zone_id}"
+    Name: "${vars.service}.example.com"
+    Type: A
+    TTL: 60
+    ResourceRecords: ["10.0.0.1"]
+```
+
+**A record is known by its name.** A zone holds one record per name and type, so making it again can't make a second. DNS records have no tags, so there is no `trellis:node_id` on them.
+
+| | |
+|---|---|
+| **The name is taken before the first try** | Stops: `RESOURCE_ALREADY_EXISTS`. A live record is never overwritten. |
+| **A retry finds the same record** | That's what the earlier try made: done |
+| **Change and delete** | Go by name. If somebody replaced the record by hand, Trellis changes or deletes theirs: without tags it can't tell. |
+| **Ready** | Once every Route 53 server has the change, usually within a minute |
+| **All kinds** | Alias, wildcard, weighted and the other routing policies |
+| **Use `HostedZoneId`** | `HostedZoneName` is refused |
+| **Changing the name or type** | Refused: `REPLACE_NOT_SUPPORTED` |
+
+## A handler of its own for another type
+
+Only when Cloud Control doesn't cover a type.
+
+1. Write the four calls of `handler` (`aws.go`): create, update, read and delete. `dnsrecord.go` is the example.
+2. Add the type to `handlers`.
+3. Test it with `providertest.Contract`.
+
+## Several accounts
+
+Set `TRELLIS_AWS_ROLE_ARN=arn:aws:iam::{account}:role/trellis`. The provider takes that role in the account each resource belongs to.
+
+## When something fails
+
+Users see a code and a plain message, never a name or an account number. AWS's own words are in the provider's log, next to the node's id: `docker compose -p trellis-aws logs provider`.
+
+## Not supported yet
+
+- **Changing what can only be chosen at creation**, such as an endpoint's service: `REPLACE_NOT_SUPPORTED`.
+- **Secrets.** A var like `vault:…` reaches AWS as it is.
+- **Types Cloud Control doesn't cover**, or whose tags aren't shown when read.
+
+## The files
+
+| File | Holds |
+|---|---|
+| `aws.go` | Apply, read and delete, and which handler does each type |
+| `cloudcontrol.go` | The handler for most types |
+| `dnsrecord.go` | The handler for DNS records |
+| `lookup.go` | Finding subnets, security groups and hosted zones |
+| `state.go` | What to send: the wanted state, the difference, the tags |
+| `type.go` | What AWS's schema says about a type |
+| `session.go` | Credentials, accounts and regions |
+| `errors.go` | What each AWS error means for Trellis |
+| `awstest/` | The stand-in for AWS |

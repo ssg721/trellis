@@ -1,0 +1,28 @@
+# Real AWS: make up-aws (or docker compose -f compose.yaml -f compose.aws.yaml up --build)
+#
+# It makes real resources, which can cost money. Use a sandbox account.
+# Its database is apart from the pretend cloud's.
+name: trellis-aws
+
+services:
+  provider:
+    command: trellis-provider-aws
+    # Your own user, so it can read your AWS files on Linux.
+    user: "${TRELLIS_UID:-10001}"
+    environment: !override
+      TRELLIS_PROVIDER_ADDR: ":9100"
+      GOMEMLIMIT: 225MiB
+      # Credentials come from ~/.aws, with the profile you name, or from these.
+      HOME: /home/aws
+      AWS_EC2_METADATA_DISABLED: "true"
+      AWS_PROFILE:
+      AWS_ACCESS_KEY_ID:
+      AWS_SECRET_ACCESS_KEY:
+      AWS_SESSION_TOKEN:
+      # For several accounts: arn:aws:iam::{account}:role/trellis
+      TRELLIS_AWS_ROLE_ARN:
+    volumes:
+      - ${HOME}/.aws:/home/aws/.aws:ro
+    # Only the reconciler can reach it, and it can't reach the database.
+    networks: !override [cloud]
+    depends_on: !reset {}

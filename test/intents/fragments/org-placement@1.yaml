@@ -1,0 +1,51 @@
+# org/placement@1: where an intent's resources go, in business terms.
+# Owned by the platform team. Templates import it pinned: imports: [org/placement@1].
+# A breaking change is @2; templates keep @1 until their owners move.
+schema: trellis/fragment@1
+name: org/placement
+version: 1
+owners: [platform]
+
+vars:
+  environment:
+    type: string
+    pattern: '^[a-z][a-z0-9-]*$'
+    immutable: true
+    dimension: true
+    title: Environment
+  domain:
+    type: string
+    pattern: '^[a-z][a-z0-9-]*$'
+    immutable: true
+    dimension: true
+    title: Domain (decides the account)
+  service:
+    type: string
+    pattern: '^[a-z][a-z0-9-]*$'
+    immutable: true
+    dimension: true
+    title: Service name
+  placement_overrides:
+    type: object
+    default: {}
+    immutable: true
+    title: Per-role changes to the placement above
+    additionalProperties:
+      type: object
+      additionalProperties: false
+      properties:
+        environment: { type: string, pattern: '^[a-z][a-z0-9-]*$' }
+        domain: { type: string, pattern: '^[a-z][a-z0-9-]*$' }
+        service: { type: string, pattern: '^[a-z][a-z0-9-]*$' }
+
+# Every role of an importing template is placed by this resolver.
+placement:
+  resolver: org/placement-resolver@1
+  vars: [environment, domain, service]
+  overrides: placement_overrides
+
+# Every resource is queryable by its placement.
+resource_defaults:
+  dimensions:
+    domain: "${vars.domain}"
+    service: "${vars.service}"
