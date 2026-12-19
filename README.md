@@ -4,7 +4,7 @@
 
 A team sends an **intent**: "payments needs these buckets". Trellis works out which resources that means, where they go and which ones already exist. Then it keeps the cloud matching what was asked.
 
-It runs on Postgres and a few small programs. It doesn't need Kubernetes.
+It runs on Postgres and a few small programs.
 
 > **Status:** works end to end against a fake cloud. The AWS provider is written, and tested against a stand-in for AWS, not yet a real account. **There is no login yet:** anyone who can reach the API can act for any team, so run it only where you trust everyone. [What's built](#whats-built).
 
@@ -17,6 +17,7 @@ Terraform is good at describing infrastructure. It's harder to use as a shared s
 | **No simple API for other teams.** They change files, open pull requests and wait for a pipeline. | One REST call. The answer says straight away if the request can't be met. |
 | **No central view.** State is split across many files, and nobody sees it all. | Every resource, its owner and everyone who uses it are in one Postgres graph. |
 | **State files** to store, lock and repair. | No state files. Postgres holds the state, and transactions keep it consistent. |
+| **Complex orchestration is hard.** When some steps are slow, fail halfway or live in another state file, you write scripts and pipelines to hold it together. | A template says what depends on what. Trellis works out the order, waits until each resource is ready, retries, and carries on after a crash. |
 | **Sharing is manual.** Two teams make two log buckets, or one team deletes what another depends on. | Sharing is built in. A shared resource has one owner, and can't be removed while others use it. |
 
 ## What it looks like
