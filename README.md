@@ -116,7 +116,6 @@ No Postgres yet? `docker run -d --name trellis-pg -p 5432:5432 -e POSTGRES_USER=
 | | |
 |---|---|
 | **Works today** | Create, replace, delete and list intents · dependencies and outputs · errors and retries · sharing · placement and team limits · Go compilers for templates · a web page |
-| **Written, not proven** | Real AWS: tested against a stand-in, with VPC endpoints, DNS records, S3 buckets and bucket policies |
 | **Not yet** | Login and permissions · moving an intent to a new template version · previewing a change · using or importing resources Trellis didn't make |
 
 ## Develop
