@@ -136,3 +136,7 @@ No Postgres yet? `docker run -d --name trellis-pg -p 5432:5432 -e POSTGRES_USER=
 | `templates/` | Intent templates: `interface-endpoint` |
 | `api/openapi.yaml`, `sql/` | The API spec, the schema and the queries |
 | `test/e2e/`, `test/intents/` | The exit checks, and the intent types only they use |
+
+## License
+
+[Apache 2.0](LICENSE). Copyright 2026 ssg721.
