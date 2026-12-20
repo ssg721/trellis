@@ -46,9 +46,10 @@ fmt-check:
 	if [ -n "$$files" ]; then echo "not gofmt-formatted:"; echo "$$files"; exit 1; fi
 
 # vet, formatting, and the rules on imports: internal/core and
-# internal/compiler/plan stay pure, and provider/ stays apart from the engine.
+# internal/compiler/plan stay pure, provider/ stays apart from the engine, and
+# the AWS services stay apart from each other.
 lint: vet fmt-check
-	go test -run 'TestRulesArePure|TestProvidersStandAlone' ./internal/core/ ./provider/
+	go test -run 'TestRulesArePure|TestProvidersStandAlone|TestServicesStandApart' ./internal/core/ ./provider/ ./provider/aws/
 
 # Start Trellis on your machine: the API (and its web page), the compiler and
 # the reconciler, with their output side by side. Sets up the database the

@@ -1,21 +1,15 @@
-package aws
+package cloudcontrol
 
 import (
-	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
-	"fmt"
 	"maps"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/ssg721/trellis/provider"
+	"github.com/ssg721/trellis/provider/aws/internal/awserr"
+	"github.com/ssg721/trellis/provider/aws/internal/props"
 )
-
-// nodeTag marks a resource as Trellis's, and says which node it is.
-const nodeTag = "trellis:node_id"
 
 // desired is the whole resource as it should be: its properties, its tags
 // and the tag that marks it as ours.
@@ -61,7 +55,7 @@ func (t *resourceType) patch(req provider.Request, now map[string]any) ([]op, er
 				hidden = append(hidden, set)
 			}
 		case t.createOnly[k] && !(shown && matches(want, have)):
-			return nil, errReplace
+			return nil, awserr.ErrReplace
 		case t.createOnly[k]:
 		default:
 			ops = append(ops, set)
@@ -74,7 +68,7 @@ func (t *resourceType) patch(req provider.Request, now map[string]any) ([]op, er
 			continue
 		}
 		if t.createOnly[k] {
-			return nil, errReplace
+			return nil, awserr.ErrReplace
 		}
 		ops = append(ops, op{Op: "remove", Path: path(k)})
 	}
@@ -91,77 +85,6 @@ func (t *resourceType) patch(req provider.Request, now map[string]any) ([]op, er
 
 func path(property string) string {
 	return "/" + strings.NewReplacer("~", "~0", "/", "~1").Replace(property)
-}
-
-// patchTags keeps tags other people or AWS put on the resource.
-func (t *resourceType) patchTags(req provider.Request, now map[string]any) (map[string]string, bool) {
-	tags := t.readTags(now[t.tagsIn])
-	changed := false
-	want := t.wantedTags(req)
-	before := t.readTags(req.Previous.Properties[t.tagsIn])
-	for k := range req.Previous.Tags {
-		before[k] = ""
-	}
-	for k := range before {
-		if _, keep := want[k]; !keep {
-			if _, there := tags[k]; there {
-				delete(tags, k)
-				changed = true
-			}
-		}
-	}
-	for k, v := range want {
-		if have, there := tags[k]; !there || have != v {
-			tags[k] = v
-			changed = true
-		}
-	}
-	maps.DeleteFunc(tags, func(k, _ string) bool { return strings.HasPrefix(k, "aws:") }) // AWS's own can't be written
-	return tags, changed
-}
-
-func (t *resourceType) wantedTags(req provider.Request) map[string]string {
-	tags := t.readTags(req.Properties[t.tagsIn])
-	for k, v := range req.Tags {
-		tags[k] = text(v)
-	}
-	tags[nodeTag] = req.NodeID.String()
-	return tags
-}
-
-// node is the node a resource belongs to, or "".
-func (t *resourceType) node(now map[string]any) string { return t.readTags(now[t.tagsIn])[nodeTag] }
-
-func (t *resourceType) readTags(v any) map[string]string {
-	out := map[string]string{}
-	switch v := v.(type) {
-	case map[string]any:
-		for k, x := range v {
-			out[k] = text(x)
-		}
-	case []any:
-		for _, x := range v {
-			if tag, ok := x.(map[string]any); ok {
-				out[text(tag["Key"])] = text(tag["Value"])
-			}
-		}
-	}
-	return out
-}
-
-func (t *resourceType) writeTags(tags map[string]string) any {
-	if t.tagsAsMap {
-		out := map[string]any{}
-		for k, v := range tags {
-			out[k] = v
-		}
-		return out
-	}
-	out := []any{}
-	for _, k := range slices.Sorted(maps.Keys(tags)) {
-		out = append(out, map[string]any{"Key": k, "Value": tags[k]})
-	}
-	return out
 }
 
 // matches reports whether have is what want asks for. AWS may add settings
@@ -200,7 +123,7 @@ func matches(want, have any) bool {
 	case nil, map[string]any, []any:
 		return false
 	}
-	a, b := text(want), text(have)
+	a, b := props.Text(want), props.Text(have)
 	if a == b {
 		return true
 	}
@@ -209,56 +132,4 @@ func matches(want, have any) bool {
 	return errX == nil && errY == nil && x == y
 }
 
-func same(a, b any) bool { return encode(a) == encode(b) }
-
-func text(v any) string {
-	switch v := v.(type) {
-	case nil:
-		return ""
-	case string:
-		return v
-	case json.Number:
-		return v.String()
-	}
-	return fmt.Sprint(v)
-}
-
-// encode writes JSON as it is: no <, > or & escaped.
-func encode(v any) string {
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
-		panic(err) // only maps, lists and plain values get here
-	}
-	return strings.TrimSpace(b.String())
-}
-
-func decode(s string) (map[string]any, error) {
-	dec := json.NewDecoder(strings.NewReader(s))
-	dec.UseNumber()
-	out := map[string]any{}
-	if err := dec.Decode(&out); err != nil {
-		return nil, fmt.Errorf("read the resource AWS returned: %w", err)
-	}
-	return out, nil
-}
-
-func hash(parts ...string) string {
-	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
-	return hex.EncodeToString(sum[:16])
-}
-
-func trimException(code string) string { return strings.TrimSuffix(code, "Exception") }
-
-// screaming turns AccessDenied into ACCESS_DENIED.
-func screaming(name string) string {
-	var b strings.Builder
-	for i, r := range name {
-		if i > 0 && r >= 'A' && r <= 'Z' {
-			b.WriteByte('_')
-		}
-		b.WriteRune(r)
-	}
-	return strings.ToUpper(b.String())
-}
+func same(a, b any) bool { return props.Encode(a) == props.Encode(b) }

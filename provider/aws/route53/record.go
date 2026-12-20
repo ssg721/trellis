@@ -1,61 +1,31 @@
-package aws
+package route53
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
-	"slices"
 	"strings"
-	"sync"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/route53"
+	sdk "github.com/aws/aws-sdk-go-v2/service/route53"
 	"github.com/aws/aws-sdk-go-v2/service/route53/types"
-	"github.com/google/uuid"
 
 	"github.com/ssg721/trellis/provider"
+	"github.com/ssg721/trellis/provider/aws/internal/awserr"
+	"github.com/ssg721/trellis/provider/aws/internal/props"
 )
 
-// dnsRecord handles AWS::Route53::RecordSet with Route 53's own API.
-//
-// A DNS record has no tags, and Route 53 has no idempotency token. Its name
-// does the work of both: a zone holds one record per name and type, so a
-// repeated create can't make a second. A record that is there before the
-// first try is somebody else's, and stops the create.
-type dnsRecord struct {
+// record is one request on one DNS record.
+type record struct {
 	provider.Request
-	dns     *route53.Client
+	dns     *sdk.Client
 	changes *changes
-}
-
-func newDNSRecord(p *Provider, s *session, req provider.Request) handler {
-	return &dnsRecord{Request: req, dns: s.dns, changes: p.changes}
-}
-
-// recordKey identifies a record: Route 53 keeps one per zone, name, type and,
-// for weighted and similar records, set identifier.
-type recordKey struct{ name, zone, typ, set string }
-
-// The id has the same form as AWS's own for this type.
-func (k recordKey) id() string {
-	id := k.name + "|" + k.zone + "|" + k.typ
-	if k.set != "" {
-		id += "|" + k.set
-	}
-	return id
-}
-
-func keyOf(id string) recordKey {
-	parts := append(strings.SplitN(id, "|", 4), "", "", "")
-	return recordKey{parts[0], parts[1], parts[2], parts[3]}
 }
 
 // wanted reads the request's properties, which have the names and shapes of
 // AWS::Route53::RecordSet in CloudFormation.
-func (d *dnsRecord) wanted() (recordKey, types.ResourceRecordSet, error) {
+func (d *record) wanted() (recordKey, types.ResourceRecordSet, error) {
 	var p struct {
 		types.ResourceRecordSet // the rest have the same names and shapes
 		HostedZoneId            string
@@ -63,16 +33,14 @@ func (d *dnsRecord) wanted() (recordKey, types.ResourceRecordSet, error) {
 		TTL                     *json.Number // CloudFormation takes "300" too
 		ResourceRecords         []string
 	}
-	dec := json.NewDecoder(strings.NewReader(encode(d.Properties)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&p); err != nil {
-		return recordKey{}, types.ResourceRecordSet{}, errors.Join(errDNSRecord, err)
+	if err := props.Into(d.Properties, &p); err != nil {
+		return recordKey{}, types.ResourceRecordSet{}, errors.Join(errRecord, err)
 	}
 	set := p.ResourceRecordSet
 	if p.TTL != nil {
 		ttl, err := p.TTL.Int64()
 		if err != nil {
-			return recordKey{}, set, errors.Join(errDNSRecord, err)
+			return recordKey{}, set, errors.Join(errRecord, err)
 		}
 		set.TTL = &ttl
 	}
@@ -81,13 +49,13 @@ func (d *dnsRecord) wanted() (recordKey, types.ResourceRecordSet, error) {
 	}
 	k := recordKey{plainName(awssdk.ToString(set.Name)), strings.TrimPrefix(p.HostedZoneId, "/hostedzone/"), string(set.Type), awssdk.ToString(set.SetIdentifier)}
 	if k.name == "" || k.zone == "" || k.typ == "" {
-		return k, set, errDNSRecord
+		return k, set, errRecord
 	}
 	set.Name = &k.name
 	return k, set, nil
 }
 
-func (d *dnsRecord) create(ctx context.Context) (provider.Result, error) {
+func (d *record) create(ctx context.Context) (provider.Result, error) {
 	k, want, err := d.wanted()
 	if err != nil {
 		return provider.Result{}, err
@@ -121,18 +89,18 @@ func (d *dnsRecord) create(ctx context.Context) (provider.Result, error) {
 		mayBeOurs = true
 	}
 	if !mayBeOurs || !sameRecord(&want, now) {
-		return provider.Result{}, errAlreadyExists
+		return provider.Result{}, awserr.ErrAlreadyExists
 	}
 	return recordResult(k, *now), nil
 }
 
-func (d *dnsRecord) update(ctx context.Context, id string) (provider.Result, error) {
+func (d *record) update(ctx context.Context, id string) (provider.Result, error) {
 	k, want, err := d.wanted()
 	if err != nil {
 		return provider.Result{}, err
 	}
 	if k != keyOf(id) {
-		return provider.Result{}, errReplace
+		return provider.Result{}, awserr.ErrReplace
 	}
 	if res, waiting, err := d.underWay(ctx, k); waiting || err != nil {
 		return res, err
@@ -150,7 +118,7 @@ func (d *dnsRecord) update(ctx context.Context, id string) (provider.Result, err
 	return provider.Result{InProgress: true}, nil
 }
 
-func (d *dnsRecord) read(ctx context.Context, id string) (provider.Result, error) {
+func (d *record) read(ctx context.Context, id string) (provider.Result, error) {
 	k := keyOf(id)
 	now, err := d.existing(ctx, k)
 	if err != nil {
@@ -159,7 +127,7 @@ func (d *dnsRecord) read(ctx context.Context, id string) (provider.Result, error
 	return recordResult(k, *now), nil
 }
 
-func (d *dnsRecord) delete(ctx context.Context, id string) (provider.Result, error) {
+func (d *record) delete(ctx context.Context, id string) (provider.Result, error) {
 	k := keyOf(id)
 	d.changes.forget(d.NodeID)
 	now, err := d.existing(ctx, k)
@@ -186,7 +154,7 @@ func (d *dnsRecord) delete(ctx context.Context, id string) (provider.Result, err
 }
 
 // existing is find, for a record that should be there.
-func (d *dnsRecord) existing(ctx context.Context, k recordKey) (*types.ResourceRecordSet, error) {
+func (d *record) existing(ctx context.Context, k recordKey) (*types.ResourceRecordSet, error) {
 	now, err := d.find(ctx, k)
 	if err == nil && now == nil {
 		err = provider.ErrNotFound
@@ -196,8 +164,8 @@ func (d *dnsRecord) existing(ctx context.Context, k recordKey) (*types.ResourceR
 
 // find returns the record, or nil. Route 53 only lists, starting from a name
 // and type.
-func (d *dnsRecord) find(ctx context.Context, k recordKey) (*types.ResourceRecordSet, error) {
-	in := &route53.ListResourceRecordSetsInput{HostedZoneId: &k.zone, StartRecordName: &k.name, StartRecordType: types.RRType(k.typ)}
+func (d *record) find(ctx context.Context, k recordKey) (*types.ResourceRecordSet, error) {
+	in := &sdk.ListResourceRecordSetsInput{HostedZoneId: &k.zone, StartRecordName: &k.name, StartRecordType: types.RRType(k.typ)}
 	if k.set == "" {
 		in.MaxItems = awssdk.Int32(1)
 	}
@@ -227,8 +195,8 @@ func (d *dnsRecord) find(ctx context.Context, k recordKey) (*types.ResourceRecor
 
 // change sends one change, and remembers it until it has reached every DNS
 // server.
-func (d *dnsRecord) change(ctx context.Context, k recordKey, action types.ChangeAction, r *types.ResourceRecordSet) error {
-	out, err := d.dns.ChangeResourceRecordSets(ctx, &route53.ChangeResourceRecordSetsInput{HostedZoneId: &k.zone,
+func (d *record) change(ctx context.Context, k recordKey, action types.ChangeAction, r *types.ResourceRecordSet) error {
+	out, err := d.dns.ChangeResourceRecordSets(ctx, &sdk.ChangeResourceRecordSetsInput{HostedZoneId: &k.zone,
 		ChangeBatch: &types.ChangeBatch{Changes: []types.Change{{Action: action, ResourceRecordSet: r}},
 			Comment: awssdk.String("trellis " + d.NodeID.String())}})
 	if err != nil {
@@ -248,15 +216,15 @@ func (d *dnsRecord) change(ctx context.Context, k recordKey, action types.Change
 // done once every Route 53 server answers with it, usually within a minute.
 // If this program restarted since, the change is forgotten, and the record
 // counts as done: Route 53 had accepted it.
-func (d *dnsRecord) underWay(ctx context.Context, k recordKey) (provider.Result, bool, error) {
+func (d *record) underWay(ctx context.Context, k recordKey) (provider.Result, bool, error) {
 	id := d.changes.of(d.NodeID, d.Token)
 	if id == "" {
 		return provider.Result{}, false, nil
 	}
-	out, err := d.dns.GetChange(ctx, &route53.GetChangeInput{Id: &id})
+	out, err := d.dns.GetChange(ctx, &sdk.GetChangeInput{Id: &id})
 	var unknown *types.NoSuchChange
 	if err != nil && !errors.As(err, &unknown) {
-		return provider.Result{}, true, &startedError{err}
+		return provider.Result{}, true, &awserr.Started{Cause: err}
 	}
 	if err == nil && out.ChangeInfo.Status == types.ChangeStatusPending {
 		return provider.Result{InProgress: true}, true, nil
@@ -267,86 +235,4 @@ func (d *dnsRecord) underWay(ctx context.Context, k recordKey) (provider.Result,
 		return provider.Result{}, true, err
 	}
 	return recordResult(k, *now), true, nil
-}
-
-// changes remembers the last change of each node that Route 53 is still
-// spreading to its servers.
-type changes struct {
-	mu   sync.Mutex
-	last map[uuid.UUID][2]string // token, change id
-}
-
-func newChanges() *changes { return &changes{last: map[uuid.UUID][2]string{}} }
-
-func (c *changes) remember(node uuid.UUID, token, id string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.last[node] = [2]string{token, id}
-}
-
-func (c *changes) of(node uuid.UUID, token string) string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.last[node][0] != token {
-		return ""
-	}
-	return c.last[node][1]
-}
-
-func (c *changes) forget(node uuid.UUID) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	delete(c.last, node)
-}
-
-// plainName is a DNS name in one form: lower case, no dot at the end, and *
-// not written as Route 53 writes it.
-func plainName(name string) string {
-	return strings.TrimSuffix(strings.ReplaceAll(strings.ToLower(name), `\052`, "*"), ".")
-}
-
-// sameRecord compares two records, whatever the order of their values.
-func sameRecord(a, b *types.ResourceRecordSet) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	form := func(r types.ResourceRecordSet) []byte {
-		r.Name = awssdk.String(plainName(awssdk.ToString(r.Name)))
-		if r.AliasTarget != nil {
-			alias := *r.AliasTarget
-			alias.DNSName = awssdk.String(plainName(awssdk.ToString(alias.DNSName)))
-			r.AliasTarget = &alias
-		}
-		r.ResourceRecords = slices.Clone(r.ResourceRecords)
-		slices.SortFunc(r.ResourceRecords, func(x, y types.ResourceRecord) int {
-			return strings.Compare(awssdk.ToString(x.Value), awssdk.ToString(y.Value))
-		})
-		if len(r.ResourceRecords) == 0 {
-			r.ResourceRecords = nil
-		}
-		b, _ := json.Marshal(r)
-		return b
-	}
-	return bytes.Equal(form(*a), form(*b))
-}
-
-// recordResult gives the record's settings as outputs, in the form the
-// request has them.
-func recordResult(k recordKey, now types.ResourceRecordSet) provider.Result {
-	raw, _ := json.Marshal(now)
-	out, _ := decode(string(raw))
-	maps.DeleteFunc(out, func(_ string, v any) bool { return v == nil || v == "" })
-	delete(out, "ResourceRecords")
-	if len(now.ResourceRecords) > 0 {
-		values := []any{}
-		for _, r := range now.ResourceRecords {
-			values = append(values, awssdk.ToString(r.Value))
-		}
-		out["ResourceRecords"] = values
-	}
-	if alias, ok := out["AliasTarget"].(map[string]any); ok {
-		alias["DNSName"] = plainName(text(alias["DNSName"]))
-	}
-	out["Id"], out["Name"], out["HostedZoneId"], out["Type"] = k.id(), k.name, k.zone, k.typ
-	return provider.Result{ExternalID: k.id(), Outputs: out}
 }
