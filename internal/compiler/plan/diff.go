@@ -14,9 +14,12 @@ import (
 // the ids of new nodes and edges.
 //
 // It refuses, with a *core.CompileError, to share a node whose configuration
-// differs (SHARED_RESOURCE_CONFLICT) and to remove one that other intents
-// still use (RESOURCE_IN_USE).
+// differs or to share one twice (SHARED_RESOURCE_CONFLICT), and to leave one
+// that others still use and none of them can own (RESOURCE_IN_USE).
 func Diff(current Current, wanted []core.Rendered, newID func() string) (GraphChange, error) {
+	if err := checkSharedOnce(wanted); err != nil {
+		return GraphChange{}, err
+	}
 	decisions := decide(current, wanted, newID)
 	nodeOf := nodeByResource(decisions)
 	if err := setDesired(decisions, nodeOf); err != nil {
@@ -26,14 +29,17 @@ func Diff(current Current, wanted []core.Rendered, newID func() string) (GraphCh
 		return GraphChange{}, err
 	}
 
-	change := GraphChange{Close: []string{}, Open: []NodeVersion{}, CloseEdges: []string{}, OpenEdges: []Edge{}, Membership: []Membership{}}
+	change := GraphChange{Close: []string{}, Open: []NodeVersion{}, CloseEdges: []string{}, OpenEdges: []Edge{},
+		Membership: []Membership{}, Handover: []Handover{}}
 	change.openWanted(decisions)
-	if err := change.closeUnused(current.Nodes, nodeOf); err != nil {
+	if err := change.leaveUnwanted(current.dropped(wanted), current.Heirs); err != nil {
 		return GraphChange{}, err
 	}
-	if err := change.linkDependencies(current.Edges, decisions, nodeOf, newID); err != nil {
+	needed, err := dependencies(decisions, nodeOf, change.Handover)
+	if err != nil {
 		return GraphChange{}, err
 	}
+	change.linkDependencies(current.Edges, needed, newID)
 	change.recordMembership(current.Nodes, decisions)
 	return change, nil
 }
@@ -66,20 +72,15 @@ func (d decision) role() string {
 // decide picks a node for every wanted resource. Identity makes this safe to
 // repeat: the same resource finds the same node on every compile.
 func decide(current Current, wanted []core.Rendered, newID func() string) []decision {
-	mine := make(map[string]LiveNode, len(current.Nodes))
-	for _, n := range current.Nodes {
-		mine[n.ResourceName] = n
-	}
-
 	decisions := make([]decision, 0, len(wanted))
 	for _, r := range wanted {
 		d := decision{resource: r}
-		used, isUsed := mine[r.Name]
+		used, isUsed := current.nodeFor(r)
 		other, isShareable := current.Shareable[r.Name]
 		switch {
-		case isUsed && used.hasIdentityOf(r) && used.Role == Owner:
+		case isUsed && used.Role == Owner:
 			d.action, d.nodeID, d.existing = reuse, used.NodeID, used.NodeVersion
-		case isUsed && used.hasIdentityOf(r):
+		case isUsed:
 			d.action, d.nodeID, d.existing = share, used.NodeID, used.NodeVersion
 		case isShareable && r.Shared:
 			d.action, d.nodeID, d.existing = share, other.NodeID, other
@@ -96,23 +97,33 @@ func decide(current Current, wanted []core.Rendered, newID func() string) []deci
 func setDesired(decisions []decision, nodeOf map[string]string) error {
 	for i := range decisions {
 		d := &decisions[i]
-		r := d.resource
-		d.desired = NodeVersion{
-			NodeID: d.nodeID, Provider: r.Provider, Type: r.Type, Kind: r.Kind,
-			Target: r.Target, Identity: r.Identity,
+		desired, err := desiredNode(d.resource, d.nodeID, nodeOf)
+		if err != nil {
+			return err
 		}
-		for _, part := range []struct {
-			from map[string]any
-			to   *map[string]any
-		}{{r.Properties, &d.desired.Properties}, {r.Tags, &d.desired.Tags}, {r.Dimensions, &d.desired.Dimensions}} {
-			bound, err := core.BindRefs(part.from, nodeOf)
-			if err != nil {
-				return fmt.Errorf("resource %s: %w", r.Name, err)
-			}
-			*part.to, _ = bound.(map[string]any)
-		}
+		d.desired = desired
 	}
 	return nil
+}
+
+// desiredNode is the node a resource asks for, with its references to other
+// resources bound to the nodes that back them.
+func desiredNode(r core.Rendered, nodeID string, nodeOf map[string]string) (NodeVersion, error) {
+	n := NodeVersion{
+		NodeID: nodeID, Provider: r.Provider, Type: r.Type, Kind: r.Kind,
+		Target: r.Target, Identity: r.Identity,
+	}
+	for _, part := range []struct {
+		from map[string]any
+		to   *map[string]any
+	}{{r.Properties, &n.Properties}, {r.Tags, &n.Tags}, {r.Dimensions, &n.Dimensions}} {
+		bound, err := core.BindRefs(part.from, nodeOf)
+		if err != nil {
+			return NodeVersion{}, fmt.Errorf("resource %s: %w", r.Name, err)
+		}
+		*part.to, _ = bound.(map[string]any)
+	}
+	return n, nil
 }
 
 // openWanted opens a version of every node to create or update. A shared node
@@ -129,52 +140,71 @@ func (c *GraphChange) openWanted(decisions []decision) {
 	}
 }
 
-// closeUnused closes every node the intent owns and no longer wants. A node
-// it only consumes stays, for its owner. One that others consume can't go.
-func (c *GraphChange) closeUnused(nodes []LiveNode, nodeOf map[string]string) error {
-	for _, n := range nodes {
-		if nodeOf[n.ResourceName] == n.NodeID || n.Role != Owner {
+// leaveUnwanted closes the nodes the intent dropped. One that others still
+// use goes to its heir instead, and can't be left without one.
+func (c *GraphChange) leaveUnwanted(dropped []LiveNode, heirs map[string]Handover) error {
+	for _, n := range dropped {
+		if !n.usedByOthers() {
+			c.Close = append(c.Close, n.NodeID)
 			continue
 		}
-		if n.Members > 1 {
+		heir, found := heirs[n.NodeID]
+		if !found {
 			return ErrInUse
 		}
-		c.Close = append(c.Close, n.NodeID)
+		c.Handover = append(c.Handover, heir)
 	}
 	slices.Sort(c.Close)
 	return nil
 }
 
-// linkDependencies makes the DAG: one edge from each node the intent owns to
-// every node it depends on. Edges no longer needed are closed.
-func (c *GraphChange) linkDependencies(edges []Edge, decisions []decision, nodeOf map[string]string, newID func() string) error {
-	type link struct{ from, to string }
+// link says the node from depends on the node to.
+type link struct{ from, to string }
+
+// dependencies lists the links of every node this change is responsible for:
+// those the intent owns, and those it hands over, which depend on what their
+// new owner says.
+func dependencies(decisions []decision, nodeOf map[string]string, handovers []Handover) ([]link, error) {
+	var needed []link
+	for _, d := range decisions {
+		if d.role() != Owner {
+			continue
+		}
+		dependsOn, err := nodesOf(d.resource.DependsOn, nodeOf)
+		if err != nil {
+			return nil, fmt.Errorf("resource %s: %w", d.resource.Name, err)
+		}
+		for _, to := range dependsOn {
+			needed = append(needed, link{d.nodeID, to})
+		}
+	}
+	for _, h := range handovers {
+		for _, to := range h.DependsOn {
+			needed = append(needed, link{h.NodeID, to})
+		}
+	}
+	return needed, nil
+}
+
+// linkDependencies makes the DAG: one edge for each link needed. Edges no
+// longer needed are closed.
+func (c *GraphChange) linkDependencies(edges []Edge, needed []link, newID func() string) {
 	unneeded := make(map[link]string, len(edges)) // edge ids, until found needed
 	for _, e := range edges {
 		unneeded[link{e.FromNodeID, e.ToNodeID}] = e.EdgeID
 	}
 
 	linked := map[link]bool{}
-	for _, d := range decisions {
-		if d.role() != Owner {
+	for _, l := range needed {
+		if linked[l] {
 			continue
 		}
-		for _, dependency := range d.resource.DependsOn {
-			to, ok := nodeOf[dependency]
-			if !ok {
-				return fmt.Errorf("resource %s depends on unknown resource %q", d.resource.Name, dependency)
-			}
-			l := link{d.nodeID, to}
-			if linked[l] {
-				continue
-			}
-			linked[l] = true
-			if _, exists := unneeded[l]; exists {
-				delete(unneeded, l)
-				continue
-			}
-			c.OpenEdges = append(c.OpenEdges, Edge{EdgeID: newID(), FromNodeID: l.from, ToNodeID: l.to})
+		linked[l] = true
+		if _, exists := unneeded[l]; exists {
+			delete(unneeded, l)
+			continue
 		}
+		c.OpenEdges = append(c.OpenEdges, Edge{EdgeID: newID(), FromNodeID: l.from, ToNodeID: l.to})
 	}
 	c.CloseEdges = slices.AppendSeq(c.CloseEdges, maps.Values(unneeded))
 
@@ -182,7 +212,6 @@ func (c *GraphChange) linkDependencies(edges []Edge, decisions []decision, nodeO
 	slices.SortFunc(c.OpenEdges, func(a, b Edge) int {
 		return strings.Compare(a.FromNodeID+a.ToNodeID, b.FromNodeID+b.ToNodeID)
 	})
-	return nil
 }
 
 // recordMembership lists which node backs each resource, and in which role.
@@ -209,18 +238,63 @@ func nodeByResource(decisions []decision) map[string]string {
 	return nodeOf
 }
 
-// hasIdentityOf is true when the node is the one this resource means: same
-// type, same key, same environment.
-func (n LiveNode) hasIdentityOf(r core.Rendered) bool {
-	return n.Type == r.Type && core.SameJSON(n.Identity, r.Identity)
+// nodesOf returns the ids of the nodes that back these resources.
+func nodesOf(resources []string, nodeOf map[string]string) ([]string, error) {
+	var nodes []string
+	for _, name := range resources {
+		id, ok := nodeOf[name]
+		if !ok {
+			return nil, fmt.Errorf("depends on unknown resource %q", name)
+		}
+		nodes = append(nodes, id)
+	}
+	return nodes, nil
 }
+
+// nodeFor returns the node the intent already uses for this resource.
+func (c Current) nodeFor(r core.Rendered) (LiveNode, bool) {
+	i := slices.IndexFunc(c.Nodes, func(n LiveNode) bool { return n.isFor(r) })
+	if i < 0 {
+		return LiveNode{}, false
+	}
+	return c.Nodes[i], true
+}
+
+// dropped lists the nodes the intent owns and no longer wants. A node it only
+// consumes isn't its to close: leaving it is enough.
+func (c Current) dropped(wanted []core.Rendered) []LiveNode {
+	var dropped []LiveNode
+	for _, n := range c.Nodes {
+		if n.Role == Owner && !slices.ContainsFunc(wanted, n.isFor) {
+			dropped = append(dropped, n)
+		}
+	}
+	return dropped
+}
+
+// isFor is true when the node is the one this resource means: same type, same
+// key, same environment. A shared node can be behind another name by now: two
+// vars that swap their values swap the resources' nodes. A private one can't,
+// as its name is part of its key, so a look at the name is enough.
+func (n LiveNode) isFor(r core.Rendered) bool {
+	return (n.ResourceName == r.Name || r.Shared) &&
+		n.Type == r.Type && core.SameJSON(n.Identity, r.Identity)
+}
+
+// usedByOthers is true when the intent isn't alone on the node.
+func (n LiveNode) usedByOthers() bool { return n.Members > 1 }
 
 // sameNode is true when nothing about the node needs to change.
 func sameNode(a, b NodeVersion) bool {
-	return a.Provider == b.Provider && a.Type == b.Type && a.Kind == b.Kind &&
-		core.SameJSON(a.Target, b.Target) && core.SameJSON(a.Identity, b.Identity) &&
-		core.SameJSON(a.Properties, b.Properties) &&
-		sameOrEmpty(a.Tags, b.Tags) && sameOrEmpty(a.Dimensions, b.Dimensions)
+	return a.sameSettings(b) && sameOrEmpty(a.Dimensions, b.Dimensions)
+}
+
+// sameSettings is true when both are the same resource in the cloud.
+// Dimensions are only for finding it, and the cloud never sees them.
+func (n NodeVersion) sameSettings(other NodeVersion) bool {
+	return n.Provider == other.Provider && n.Type == other.Type && n.Kind == other.Kind &&
+		core.SameJSON(n.Target, other.Target) && core.SameJSON(n.Identity, other.Identity) &&
+		core.SameJSON(n.Properties, other.Properties) && sameOrEmpty(n.Tags, other.Tags)
 }
 
 // sameOrEmpty compares two maps as JSON; a missing map is an empty one.

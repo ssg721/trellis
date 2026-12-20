@@ -86,22 +86,25 @@ func TestCommitInRequestRefusalStoresNothing(t *testing.T) {
 
 	a := e.post(sharedBody("payments", "a", "core-logs", 90)).want(t, http.StatusAccepted).str("id")
 	e.post(sharedBody("billing", "b", "core-logs", 90)).want(t, http.StatusAccepted)
+	// The owner changes the log bucket, so b can't take it over as it is now.
+	e.doWith(http.MethodPut, "/v1/intents/"+a, `"1"`, sharedBody("payments", "a", "core-logs", 60)).want(t, http.StatusAccepted)
 	before := snapshot()
-	// Each has its own bucket; they share the log bucket and its policy.
-	if before != "2 intents, 4 node versions, 6 members, 2 graph version" {
+	// Each has its own bucket; they share the log bucket, in its second
+	// version, and its policy.
+	if before != "2 intents, 5 node versions, 6 members, 3 graph version" {
 		t.Fatalf("two intents sharing one log bucket: %s", before)
 	}
 
 	// Same log bucket, other retention: refused, and nothing stored.
 	e.post(sharedBody("search", "c", "core-logs", 30)).wantError(t, http.StatusConflict, "SHARED_RESOURCE_CONFLICT", "vars.log_retention_days")
-	// The owner can't delete or re-key the log bucket b uses: refused, nothing changed.
-	e.doWith(http.MethodDelete, "/v1/intents/"+a, `"1"`, "").wantError(t, http.StatusConflict, "RESOURCE_IN_USE")
-	e.doWith(http.MethodPut, "/v1/intents/"+a, `"1"`, sharedBody("payments", "a", "moved-logs", 90)).
+	// The owner can't delete or re-key the log bucket: refused, nothing changed.
+	e.doWith(http.MethodDelete, "/v1/intents/"+a, `"2"`, "").wantError(t, http.StatusConflict, "RESOURCE_IN_USE")
+	e.doWith(http.MethodPut, "/v1/intents/"+a, `"2"`, sharedBody("payments", "a", "moved-logs", 60)).
 		wantError(t, http.StatusConflict, "RESOURCE_IN_USE")
 	if got := snapshot(); got != before {
 		t.Fatalf("a refused write changed the database: %s, was %s", got, before)
 	}
-	if got := e.sql(`select generation || '/' || (delete_requested_at is null) || '/' || status from trellis.intents where id = '` + a + `'`); got != "1/true/pending" {
+	if got := e.sql(`select generation || '/' || (delete_requested_at is null) || '/' || status from trellis.intents where id = '` + a + `'`); got != "2/true/pending" {
 		t.Fatalf("the owner after the refusals: %s", got)
 	}
 }

@@ -31,8 +31,34 @@ WHERE m.intent_id = $1
 ORDER BY m.resource_name;
 
 -- name: ApplyChange :one
--- The one graph commit: see trellis.apply_change in sql/schema.sql.
-SELECT trellis.apply_change(CAST(@change AS jsonb))::integer AS version;
+-- The one graph commit: see sql/apply_change.sql.
+SELECT trellis.apply_change(CAST(@change AS jsonb), CAST(@handover AS jsonb))::integer AS version;
+
+-- name: LockGraph :exec
+-- The lock apply_change takes, taken early: until the transaction ends,
+-- nobody else changes this graph.
+SELECT id FROM trellis.graph WHERE id = @graph_id FOR UPDATE;
+
+-- name: ConsumersOf :many
+-- The intents that could own a shared node next, the first to join first.
+-- One with a change still to compile can't: its vars don't say what it has.
+SELECT i.*
+FROM trellis.node_membership m
+JOIN trellis.intents i ON i.id = m.intent_id
+WHERE m.graph_id = @graph_id AND m.node_id = @node_id AND m.role = 'consumer'
+  AND i.compiled_generation = i.generation AND i.delete_requested_at IS NULL
+ORDER BY m.created_at, i.id;
+
+-- name: DependsOnNode :one
+-- Whether any of these nodes needs @node_id, directly or through others.
+WITH RECURSIVE needed AS (
+    SELECT unnest(@node_ids::uuid[]) AS id
+    UNION
+    SELECT e.to_node_id
+    FROM needed
+    JOIN trellis.edge e ON e.graph_id = @graph_id AND e.from_node_id = needed.id AND upper_inf(e.version)
+)
+SELECT EXISTS (SELECT 1 FROM needed WHERE needed.id = @node_id::uuid);
 
 -- name: MarkCompiled :execrows
 -- A compile with nothing to write: record the generation without touching

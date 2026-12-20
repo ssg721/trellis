@@ -27,6 +27,9 @@ type Compiler interface {
 	// core.ErrGraphChanged when the graph moved and the plan must be made
 	// again; it holds nothing on the intent.
 	Commit(ctx context.Context, db store.DBTX, id uuid.UUID) error
+	// CommitLocked is Commit with the graph locked from the start, so it
+	// can't hit core.ErrGraphChanged. Slower for everybody else.
+	CommitLocked(ctx context.Context, db store.DBTX, id uuid.UUID) error
 	// Hold records a compile error on the intent through db, as
 	// trellis-compiler does.
 	Hold(ctx context.Context, db store.DBTX, id uuid.UUID, ce *core.CompileError) error
@@ -60,9 +63,8 @@ func NewServer(db DB, c Compiler, log *slog.Logger) *Server {
 	return &Server{db: db, q: store.New(db), log: log, compiler: c}
 }
 
-// maxCommitAttempts bounds how often a write is tried again when the graph
-// moves under its plan (another intent joined or closed a shared node).
-const maxCommitAttempts = 3
+// commitFunc commits a stored intent to the graph: Commit or CommitLocked.
+type commitFunc func(ctx context.Context, db store.DBTX, id uuid.UUID) error
 
 // writeAndCommit runs write and commits the intent it returns to the graph,
 // in one transaction, and returns the intent as committed.
@@ -73,17 +75,20 @@ const maxCommitAttempts = 3
 //     so the answer shows it.
 //   - An error from write itself comes back as is, with nothing stored.
 func (s *Server) writeAndCommit(ctx context.Context, refuse bool, write func(q *store.Queries) (store.TrellisIntent, error)) (row store.TrellisIntent, conflict *Error, err error) {
-	for attempt := 1; ; attempt++ {
-		row, conflict, err = s.tryWriteAndCommit(ctx, refuse, write)
-		if errors.Is(err, core.ErrGraphChanged) && attempt < maxCommitAttempts {
-			s.log.Info("graph moved under the request; planning again", "attempt", attempt, "err", err)
-			continue
-		}
-		return row, conflict, err
+	row, conflict, err = s.tryWriteAndCommit(ctx, refuse, write, s.compiler.Commit)
+	// The first plan is made without a lock, so others may join, leave or take
+	// over a shared node meanwhile. Then plan again behind the lock, where
+	// nothing can move: a request never loses twice. "In use" gets a second
+	// look too, as the last one to use the node may just have left.
+	inUse := conflict != nil && conflict.Error.Code == ErrorCodeRESOURCEINUSE
+	if inUse || errors.Is(err, core.ErrGraphChanged) {
+		s.log.Info("planning again with the graph locked", "err", err)
+		row, conflict, err = s.tryWriteAndCommit(ctx, refuse, write, s.compiler.CommitLocked)
 	}
+	return row, conflict, err
 }
 
-func (s *Server) tryWriteAndCommit(ctx context.Context, refuse bool, write func(q *store.Queries) (store.TrellisIntent, error)) (store.TrellisIntent, *Error, error) {
+func (s *Server) tryWriteAndCommit(ctx context.Context, refuse bool, write func(q *store.Queries) (store.TrellisIntent, error), commit commitFunc) (store.TrellisIntent, *Error, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return store.TrellisIntent{}, nil, err
@@ -101,7 +106,7 @@ func (s *Server) tryWriteAndCommit(ctx context.Context, refuse bool, write func(
 	if err != nil {
 		return row, nil, err
 	}
-	err = s.compiler.Commit(ctx, sp, row.ID)
+	err = commit(ctx, sp, row.ID)
 	if err != nil {
 		if rbErr := sp.Rollback(ctx); rbErr != nil {
 			return row, nil, rbErr

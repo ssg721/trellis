@@ -15,7 +15,7 @@ func TestSomething(t *testing.T) {
 
 1. Reads `TRELLIS_TEST_DB_URL`. If it is not set, the test is **skipped**, not failed.
 2. Connects there and creates an empty database named `trellis_test_<random>`.
-3. Applies the real schema, `sql/schema.sql`. This is the same file sqlc reads, so tests run against the real tables, triggers and functions.
+3. Applies the real schema, `sql/schema.sql` and `sql/apply_change.sql`. These are the same files sqlc reads, so tests run against the real tables, triggers and functions.
 4. Returns the database's URL and a connection pool.
 5. When the test ends, closes the pool and drops the database.
 

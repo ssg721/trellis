@@ -46,6 +46,7 @@ type Compiler struct {
 	log         *slog.Logger
 	batch       int32
 	cache       *cache // shared by every copy (on), so the API's requests share it too
+	lockFirst   bool   // lock the graph before reading it, not only to write it (CommitLocked)
 }
 
 // New returns a compiler on db. Intent types that name a compiler are
@@ -109,6 +110,17 @@ func (c *Compiler) Compile(ctx context.Context, id uuid.UUID) error {
 // caller, which may refuse the request or call Hold.
 func (c *Compiler) Commit(ctx context.Context, db store.DBTX, id uuid.UUID) error {
 	_, err := c.on(db).compile(ctx, id)
+	return err
+}
+
+// CommitLocked is Commit for a plan that lost a race: it locks the graph before
+// it reads it, so nothing can move under the plan again. Other writers wait
+// meanwhile, so it isn't for a first attempt. db must be a transaction, or the
+// lock is gone at once.
+func (c *Compiler) CommitLocked(ctx context.Context, db store.DBTX, id uuid.UUID) error {
+	locked := c.on(db)
+	locked.lockFirst = true
+	_, err := locked.compile(ctx, id)
 	return err
 }
 

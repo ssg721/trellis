@@ -70,7 +70,42 @@ func differingFields(a, b map[string]any) []string {
 	return out
 }
 
-// ErrInUse refuses to remove or re-key a node while other intents use it.
-// Diff returns it, and so does the compiler when apply_change finds the same.
+// checkSharedOnce refuses two resources of one intent that are the same shared
+// resource, such as when two vars name the same bucket. A node has one owner,
+// and an intent can't own it under one name and share it under another.
+func checkSharedOnce(wanted []core.Rendered) error {
+	var seen []core.Rendered
+	for _, r := range wanted {
+		if !r.Shared {
+			continue
+		}
+		for _, s := range seen {
+			if s.Type == r.Type && core.SameJSON(s.Identity, r.Identity) {
+				return &core.CompileError{Class: core.OutcomeInvalid, Code: "SHARED_RESOURCE_CONFLICT",
+					Message: "this intent asks for the same shared resource twice",
+					Details: namedBy(s, r)}
+			}
+		}
+		seen = append(seen, r)
+	}
+	return nil
+}
+
+// namedBy lists the vars that say which shared resource these are.
+func namedBy(resources ...core.Rendered) []core.FieldError {
+	var out []core.FieldError
+	for _, r := range resources {
+		for _, v := range r.Provenance[core.ShareKeyProvenance] {
+			e := core.FieldError{Field: "vars." + v, Message: "names a shared resource this intent uses already"}
+			if !slices.Contains(out, e) {
+				out = append(out, e)
+			}
+		}
+	}
+	return out
+}
+
+// ErrInUse refuses to leave a node that others use and none of them can own.
 var ErrInUse error = &core.CompileError{Class: core.OutcomeActionRequired, Code: "RESOURCE_IN_USE",
-	Message: "a shared resource of this intent is used by other intents; it can't be removed or re-keyed until they leave"}
+	Message: "a shared resource of this intent is used by other intents, and none of them can take it over as it is now; " +
+		"it can't be removed or re-keyed until they leave, or one of them asks for the same settings"}

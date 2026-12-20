@@ -92,12 +92,24 @@ func TestSetupAndReset(t *testing.T) {
 		t.Errorf("after reset: %s rows", got)
 	}
 
-	// A database from before a schema change says so, and how to go on.
+	// A database from before handovers gets the new graph commit, and only it.
 	c, err = pgx.Connect(ctx, url)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer c.Close(ctx)
+	if _, err := c.Exec(ctx, `drop function trellis.apply_change(jsonb, jsonb);
+		create function trellis.apply_change(change jsonb) returns integer language sql as 'select 1'`); err != nil {
+		t.Fatal(err)
+	}
+	exec("setup")
+	var arguments string
+	if err := c.QueryRow(ctx, `select coalesce(string_agg(pronargs::text, ' '), 'none') from pg_proc
+		where proname = 'apply_change' and pronamespace = 'trellis'::regnamespace`).Scan(&arguments); err != nil || arguments != "2" {
+		t.Errorf("after the upgrade, apply_change takes %s arguments, want only the one with 2: %v", arguments, err)
+	}
+
+	// A database from before a schema change says so, and how to go on.
 	if _, err := c.Exec(ctx, "alter table trellis.node_status drop column open_call"); err != nil {
 		t.Fatal(err)
 	}

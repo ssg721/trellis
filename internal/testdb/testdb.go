@@ -20,8 +20,8 @@ import (
 // EnvURL names the Postgres the tests may create databases in.
 const EnvURL = "TRELLIS_TEST_DB_URL"
 
-// New creates an empty database, applies sql/schema.sql and returns its URL
-// and a pool. Both are dropped when the test ends. Without TRELLIS_TEST_DB_URL
+// New creates an empty database, applies the schema and returns its URL and a
+// pool. Both are dropped when the test ends. Without TRELLIS_TEST_DB_URL
 // the test is skipped.
 func New(t testing.TB) (string, *pgxpool.Pool) {
 	t.Helper()

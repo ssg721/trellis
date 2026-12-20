@@ -1,13 +1,20 @@
 // Package sqlschema embeds the database schema, so tests and tools apply
-// exactly the file that sqlc reads.
+// exactly the files that sqlc reads.
 package sqlschema
 
 import _ "embed"
 
-// Schema is sql/schema.sql.
-//
 //go:embed schema.sql
-var Schema string
+var tables string
+
+// Functions is sql/apply_change.sql. It replaces what is there, so it also
+// upgrades a database that has an older version.
+//
+//go:embed apply_change.sql
+var Functions string
+
+// Schema is everything an empty database needs.
+var Schema = tables + Functions
 
 // IdempotencyUpgrade preserves existing intents while adding the uniqueness index.
 //

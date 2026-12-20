@@ -7,8 +7,9 @@
 //	share   another intent owns a node with the same identity: join it
 //	create  nobody has it: make a new node
 //
-// Then it closes the nodes the intent no longer wants, and links each node to
-// the ones it depends on. Those links are the DAG the reconciler follows.
+// Then it closes the nodes the intent no longer wants, or hands them over if
+// others still use them (handover.go), and links each node to the ones it
+// depends on. Those links are the DAG the reconciler follows.
 package plan
 
 import (
@@ -16,7 +17,8 @@ import (
 )
 
 // An intent uses a node as its owner or as a consumer. A node has exactly one
-// owner: the intent that created it, and the only one that may change it.
+// owner, the only intent that may change it: the one that created it, until it
+// hands the node over.
 const (
 	Owner    = "owner"
 	Consumer = "consumer"
@@ -27,6 +29,7 @@ type Current struct {
 	Nodes     []LiveNode             // the nodes it uses
 	Edges     []Edge                 // the dependencies of the nodes it owns
 	Shareable map[string]NodeVersion // by resource name: another intent's node it could join
+	Heirs     map[string]Handover    // by node id: who owns next the nodes it is Leaving
 }
 
 // LiveNode is a live node an intent uses, as the graph holds it.
@@ -49,6 +52,9 @@ type GraphChange struct {
 	CloseEdges []string      `json:"close_edges"`
 	OpenEdges  []Edge        `json:"open_edges"`
 	Membership []Membership  `json:"membership"`
+	// Handover is about other intents' part of the graph, so apply_change
+	// takes it apart from this intent's change.
+	Handover []Handover `json:"-"`
 	// Outputs are the intent's output expressions for this generation: the
 	// template's, or what its compiler made. Not part of the
 	// graph: an otherwise empty change still records them.
@@ -60,7 +66,7 @@ type GraphChange struct {
 // Empty is true when applying the change would write nothing to the graph.
 func (c GraphChange) Empty() bool {
 	return len(c.Close) == 0 && len(c.Open) == 0 && len(c.CloseEdges) == 0 &&
-		len(c.OpenEdges) == 0 && !c.membershipChanged
+		len(c.OpenEdges) == 0 && len(c.Handover) == 0 && !c.membershipChanged
 }
 
 // NodeVersion is one version of a node: the desired state of one resource.

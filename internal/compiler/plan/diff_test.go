@@ -180,7 +180,8 @@ func TestSharing(t *testing.T) {
 		t.Fatalf("conflict: %v %+v", err, ce)
 	}
 
-	// The owner can't drop the shared network while a consumer uses it.
+	// The owner can't drop the shared network while a consumer uses it and
+	// nobody was found to take it over.
 	live := []LiveNode{
 		{ResourceName: "app", Role: Owner, Members: 1, NodeVersion: roundTrip(t, owner.Open[0])},
 		{ResourceName: "network", Role: Owner, Members: 2, NodeVersion: network},

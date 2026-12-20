@@ -59,9 +59,17 @@ func (c *Compiler) plan(ctx context.Context, in intent) (plan.GraphChange, error
 	if err != nil {
 		return plan.GraphChange{}, err
 	}
-	// 3. What is there already.
+	// 3. What is there already, and who takes over what this intent leaves.
+	if c.lockFirst {
+		if err := c.q.LockGraph(ctx, graphID); err != nil {
+			return plan.GraphChange{}, err
+		}
+	}
 	current, err := c.current(ctx, in, graphID, wanted.resources)
 	if err != nil {
+		return plan.GraphChange{}, err
+	}
+	if current.Heirs, err = c.heirs(ctx, graphID, current.Leaving(wanted.resources)); err != nil {
 		return plan.GraphChange{}, err
 	}
 	// 4. So what must change.
@@ -113,13 +121,15 @@ func (c *Compiler) load(ctx context.Context, id uuid.UUID) (intent, error) {
 	if err != nil {
 		return intent{}, err
 	}
+	return readIntent(row)
+}
+
+// readIntent takes from a stored intent what a compile needs to know.
+func readIntent(row store.TrellisIntent) (intent, error) {
 	in := intent{
-		id: id, team: row.Team, definition: row.Definition, version: row.Version,
+		id: row.ID, team: row.Team, definition: row.Definition, version: row.Version,
 		environment: core.Resolved{}, deleting: row.DeleteRequestedAt != nil, generation: row.Generation,
 		upToDate: row.DeletedAt != nil || row.CompiledGeneration >= row.Generation,
-	}
-	if in.upToDate {
-		return in, nil
 	}
 	if !in.deleting {
 		vars, err := core.DecodeJSON(row.Vars)
@@ -148,12 +158,19 @@ func (c *Compiler) save(ctx context.Context, in intent, change plan.GraphChange)
 	if err != nil {
 		return err
 	}
-	version, err := c.q.ApplyChange(ctx, body)
+	handover, err := json.Marshal(change.Handover)
+	if err != nil {
+		return err
+	}
+	version, err := c.q.ApplyChange(ctx, store.ApplyChangeParams{Change: body, Handover: handover})
 	if err != nil {
 		return applyError(err, in.generation)
 	}
 	c.log.Info("compiled", "intent", in.id, "generation", in.generation, "graph_version", version,
 		"opened", len(change.Open), "closed", len(change.Close), "edges", len(change.OpenEdges))
+	for _, h := range change.Handover {
+		c.log.Info("handed over", "node", h.NodeID, "from", in.id, "to", h.IntentID, "graph_version", version)
+	}
 	return nil
 }
 
@@ -183,10 +200,10 @@ func applyError(err error, generation int64) error {
 		switch pgErr.Code {
 		case "TR001":
 			return fmt.Errorf("stale compile of generation %d: %w", generation, core.ErrGraphChanged)
-		case "TR002":
-			return plan.ErrInUse
-		case "TR003", "23505": // the shared node closed, or another intent created it first: plan again
+		case "TR002", "TR003", "23505": // a shared node was joined, left, handed over or created by another intent: plan again
 			return fmt.Errorf("graph moved under the compile (%s): %w", pgErr.Code, core.ErrGraphChanged)
+		case "42883": // undefined_function
+			return fmt.Errorf("the database is from an older version of Trellis; run trellis-db setup: %w", err)
 		}
 	}
 	return fmt.Errorf("apply_change: %w", err)

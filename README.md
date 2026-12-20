@@ -18,7 +18,7 @@ Terraform is good at describing infrastructure. It's harder to use as a shared s
 | **No central view.** State is split across many files, and nobody sees it all. | Every resource, its owner and everyone who uses it are in one Postgres graph. |
 | **State files** to store, lock and repair. | No state files. Postgres holds the state, and transactions keep it consistent. |
 | **Complex orchestration is hard.** When some steps are slow, fail halfway or live in another state file, you write scripts and pipelines to hold it together. | A template says what depends on what. Trellis works out the order, waits until each resource is ready, retries, and carries on after a crash. |
-| **Sharing is manual.** Two teams make two log buckets, or one team deletes what another depends on. | Sharing is built in. A shared resource has one owner, and can't be removed while others use it. |
+| **Sharing is manual.** Two teams make two log buckets, or one team deletes what another depends on. | Sharing is built in. A shared resource has one owner. When the owner leaves, another user takes it over, and only the last one to leave removes it. |
 
 ## What it looks like
 

@@ -5,12 +5,12 @@ The database layer. It holds one typed Go function for every SQL query Trellis r
 ## How it is made
 
 ```
-sql/schema.sql  ─┐
-                 ├─>  sqlc  ─>  internal/store/*.go
-sql/queries/*.sql ┘
+sql/schema.sql       ─┐
+sql/apply_change.sql ─┼─>  sqlc  ─>  internal/store/*.go
+sql/queries/*.sql    ─┘
 ```
 
-- The tables come from `sql/schema.sql`.
+- The tables come from `sql/schema.sql`, and the graph commit from `sql/apply_change.sql`.
 - Each query is plain SQL in `sql/queries/`, with a name comment such as `-- name: GetIntent :one`.
 - `make gen` turns them into Go. The result is committed. `make gen-check` fails if it is out of date.
 
@@ -35,7 +35,7 @@ Each table is a Go struct in `models.go`.
 | `graph` | One row per graph type, with its current version number. |
 | `node` | One cloud resource, versioned. Each row says which graph versions it was live in. The open-ended row is the current one. |
 | `node_status` | Where the cloud stands for each node: phase, outputs, attempts and next try time. |
-| `node_membership` | Which intent uses which node, as `owner` or `consumer`. |
+| `node_membership` | Which intent uses which node, as `owner` or `consumer`. A node has one owner; when it leaves, a consumer becomes the owner. |
 | `edge` | A dependency between two nodes. Versioned like `node`. |
 | `team_targets` | The targets each team may use (the allowlist). |
 
@@ -52,4 +52,4 @@ Each table is a Go struct in `models.go`.
 
 ## Where the rules are
 
-Not here. This package only runs queries. Business rules live in `core`. The few rules that must hold even when two programs race live in the database itself (`apply_change`, the guards in `sql/schema.sql`).
+Not here. This package only runs queries. Business rules live in `core`. The few rules that must hold even when two programs race live in the database itself (`sql/apply_change.sql`, and the constraints in `sql/schema.sql`).

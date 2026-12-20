@@ -38,6 +38,8 @@ type noCompiler struct{}
 
 func (noCompiler) Commit(context.Context, store.DBTX, uuid.UUID) error { return nil }
 
+func (noCompiler) CommitLocked(context.Context, store.DBTX, uuid.UUID) error { return nil }
+
 func (noCompiler) Hold(context.Context, store.DBTX, uuid.UUID, *core.CompileError) error { return nil }
 
 // Listing many intents of one version reads its definition once, and later

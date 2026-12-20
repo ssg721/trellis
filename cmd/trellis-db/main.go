@@ -58,7 +58,8 @@ func run(ctx context.Context, args []string, url string, stdout, stderr io.Write
 }
 
 // setup creates the database if it's missing and applies the schema if it
-// isn't there. Running it again changes nothing.
+// isn't there. A database that has it gets the latest functions, and keeps
+// its data.
 func setup(ctx context.Context, url string, out io.Writer) error {
 	conn, err := pgx.Connect(ctx, url)
 	if code(err) == "3D000" { // invalid_catalog_name: no such database
@@ -89,6 +90,9 @@ func setup(ctx context.Context, url string, out io.Writer) error {
 		}
 		if _, err := conn.Exec(ctx, sqlschema.IdempotencyUpgrade); err != nil {
 			return fmt.Errorf("upgrade intent uniqueness: %w", err)
+		}
+		if _, err := conn.Exec(ctx, sqlschema.Functions); err != nil {
+			return fmt.Errorf("upgrade the graph commit: %w", err)
 		}
 		return nil
 	}

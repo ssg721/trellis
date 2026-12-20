@@ -82,8 +82,8 @@ type Rendered struct {
 	Dimensions map[string]any
 	DependsOn  []string // other resources of the same intent
 	Shared     bool     // the template marks it share: other intents may use the same node
-	// Provenance: for each top-level property and tag, the vars its value
-	// comes from. Errors name vars, never resources.
+	// Provenance: for each top-level property and tag, and for the share key,
+	// the vars its value comes from. Errors name vars, never resources.
 	Provenance map[string][]string
 }
 
@@ -197,9 +197,16 @@ func (c renderCtx) identity(name, intentID string, share, target map[string]any)
 	return map[string]any{"key": key, "target": target}, nil
 }
 
-// provenance says which vars each top-level property and tag comes from.
+// ShareKeyProvenance is where Provenance lists the vars of the share key.
+const ShareKeyProvenance = "share.key"
+
+// provenance says which vars each top-level property and tag, and the share
+// key, come from.
 func provenance(t *CompiledTemplate, r CompiledResource) map[string][]string {
 	out := map[string][]string{}
+	if r.Share != nil {
+		out[ShareKeyProvenance] = varsUsed(r.Share)
+	}
 	for part, own := range map[string]map[string]any{"properties": r.Properties, "tags": r.Tags} {
 		for _, layer := range []map[string]any{defaultsOf(t, part), own} { // own last: it wins
 			for field, v := range layer {

@@ -270,8 +270,10 @@ paths:
         in reverse dependency order. The intent shows `deleting` until its last
         resource is gone; then it is no longer found. `If-Match` must carry the
         intent's current `ETag`. Deleting an intent that is already being
-        deleted changes nothing. An intent that owns a shared resource other
-        intents still use can't be deleted until they leave (`RESOURCE_IN_USE`).
+        deleted changes nothing. A shared resource other intents still use
+        stays: the first of them to join becomes its owner. If none of them
+        asks for the settings it has now, none can, and the intent can't be
+        deleted until they leave or do (`RESOURCE_IN_USE`).
       parameters:
         - $ref: '#/components/parameters/IntentId'
         - $ref: '#/components/parameters/IfMatch'
@@ -960,9 +962,10 @@ components:
         a different body; `details` names what differs.
         `SHARED_RESOURCE_CONFLICT`: a resource the intent type shares already
         exists with a different configuration; the owner's wins, and
-        `details` names the vars that differ.
+        `details` names the vars that differ. Or the intent asks for the same
+        shared resource twice; `details` names the vars that do.
         `RESOURCE_IN_USE`: the change would remove or re-key a shared resource
-        other intents still use.
+        other intents still use, and none of them can take it over.
         `IDEMPOTENCY_CONFLICT`: another live intent already holds the template-defined uniqueness key.
         `INTENT_DELETING`: the intent is being deleted; it can no longer change.
       content:

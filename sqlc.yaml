@@ -2,7 +2,7 @@
 version: "2"
 sql:
   - engine: postgresql
-    schema: sql/schema.sql
+    schema: [sql/schema.sql, sql/apply_change.sql]
     queries: sql/queries
     gen:
       go:

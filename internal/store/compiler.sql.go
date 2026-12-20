@@ -14,15 +14,106 @@ import (
 )
 
 const applyChange = `-- name: ApplyChange :one
-SELECT trellis.apply_change(CAST($1 AS jsonb))::integer AS version
+SELECT trellis.apply_change(CAST($1 AS jsonb), CAST($2 AS jsonb))::integer AS version
 `
 
-// The one graph commit: see trellis.apply_change in sql/schema.sql.
-func (q *Queries) ApplyChange(ctx context.Context, change json.RawMessage) (int32, error) {
-	row := q.db.QueryRow(ctx, applyChange, change)
+type ApplyChangeParams struct {
+	Change   json.RawMessage
+	Handover json.RawMessage
+}
+
+// The one graph commit: see sql/apply_change.sql.
+func (q *Queries) ApplyChange(ctx context.Context, arg ApplyChangeParams) (int32, error) {
+	row := q.db.QueryRow(ctx, applyChange, arg.Change, arg.Handover)
 	var version int32
 	err := row.Scan(&version)
 	return version, err
+}
+
+const consumersOf = `-- name: ConsumersOf :many
+SELECT i.id, i.request, i.definition, i.version, i.team, i.name, i.vars, i.request_hash, i.status, i.generation, i.compiled_generation, i.realized_generation, i.outputs, i.compiled_outputs, i.resolved, i.errors, i.dimensions, i.idempotency_key, i.delete_requested_at, i.compile_held_generation, i.compile_held_until, i.created_at, i.updated_at, i.deleted_at
+FROM trellis.node_membership m
+JOIN trellis.intents i ON i.id = m.intent_id
+WHERE m.graph_id = $1 AND m.node_id = $2 AND m.role = 'consumer'
+  AND i.compiled_generation = i.generation AND i.delete_requested_at IS NULL
+ORDER BY m.created_at, i.id
+`
+
+type ConsumersOfParams struct {
+	GraphID int64
+	NodeID  uuid.UUID
+}
+
+// The intents that could own a shared node next, the first to join first.
+// One with a change still to compile can't: its vars don't say what it has.
+func (q *Queries) ConsumersOf(ctx context.Context, arg ConsumersOfParams) ([]TrellisIntent, error) {
+	rows, err := q.db.Query(ctx, consumersOf, arg.GraphID, arg.NodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TrellisIntent
+	for rows.Next() {
+		var i TrellisIntent
+		if err := rows.Scan(
+			&i.ID,
+			&i.Request,
+			&i.Definition,
+			&i.Version,
+			&i.Team,
+			&i.Name,
+			&i.Vars,
+			&i.RequestHash,
+			&i.Status,
+			&i.Generation,
+			&i.CompiledGeneration,
+			&i.RealizedGeneration,
+			&i.Outputs,
+			&i.CompiledOutputs,
+			&i.Resolved,
+			&i.Errors,
+			&i.Dimensions,
+			&i.IdempotencyKey,
+			&i.DeleteRequestedAt,
+			&i.CompileHeldGeneration,
+			&i.CompileHeldUntil,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const dependsOnNode = `-- name: DependsOnNode :one
+WITH RECURSIVE needed AS (
+    SELECT unnest($2::uuid[]) AS id
+    UNION
+    SELECT e.to_node_id
+    FROM needed
+    JOIN trellis.edge e ON e.graph_id = $3 AND e.from_node_id = needed.id AND upper_inf(e.version)
+)
+SELECT EXISTS (SELECT 1 FROM needed WHERE needed.id = $1::uuid)
+`
+
+type DependsOnNodeParams struct {
+	NodeID  uuid.UUID
+	NodeIds []uuid.UUID
+	GraphID int64
+}
+
+// Whether any of these nodes needs @node_id, directly or through others.
+func (q *Queries) DependsOnNode(ctx context.Context, arg DependsOnNodeParams) (bool, error) {
+	row := q.db.QueryRow(ctx, dependsOnNode, arg.NodeID, arg.NodeIds, arg.GraphID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const getGraphByType = `-- name: GetGraphByType :one
@@ -272,6 +363,17 @@ func (q *Queries) LiveNodesForIntent(ctx context.Context, intentID uuid.UUID) ([
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockGraph = `-- name: LockGraph :exec
+SELECT id FROM trellis.graph WHERE id = $1 FOR UPDATE
+`
+
+// The lock apply_change takes, taken early: until the transaction ends,
+// nobody else changes this graph.
+func (q *Queries) LockGraph(ctx context.Context, graphID int64) error {
+	_, err := q.db.Exec(ctx, lockGraph, graphID)
+	return err
 }
 
 const markCompiled = `-- name: MarkCompiled :execrows

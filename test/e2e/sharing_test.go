@@ -89,42 +89,6 @@ func TestTwoIntentsShareOne(t *testing.T) {
 	}
 }
 
-// The owner can't delete it while a consumer exists. After the
-// consumer leaves, it can.
-func TestOwnerWaitsForConsumers(t *testing.T) {
-	e := startShared(t)
-	a := e.post(sharedBody("payments", "a", "core-logs", 90)).want(t, http.StatusAccepted).str("id")
-	e.waitReady(a)
-	b := e.post(sharedBody("billing", "b", "core-logs", 90)).want(t, http.StatusAccepted).str("id")
-	e.waitReady(b)
-
-	e.doWith(http.MethodDelete, "/v1/intents/"+a, `"1"`, "").wantError(t, http.StatusConflict, "RESOURCE_IN_USE")
-	// Nor can it re-key the shared log bucket.
-	e.doWith(http.MethodPut, "/v1/intents/"+a, `"1"`, sharedBody("payments", "a", "moved-logs", 90)).
-		wantError(t, http.StatusConflict, "RESOURCE_IN_USE")
-
-	// The consumer leaves: its bucket goes, the log bucket stays.
-	e.doWith(http.MethodDelete, "/v1/intents/"+b, `"1"`, "").want(t, http.StatusAccepted)
-	eventually(t, "b to be gone", 10*time.Second, func() bool {
-		return e.do(http.MethodGet, "/v1/intents/"+b, "").status == http.StatusNotFound
-	})
-	if got := e.fakeTypes(); got != "AWS::S3::Bucket,AWS::S3::Bucket,AWS::S3::BucketPolicy" {
-		t.Fatalf("after the consumer left: %s", got)
-	}
-	if got := e.do(http.MethodGet, "/v1/intents/"+a, "").str("status"); got != "ready" {
-		t.Errorf("the owner is unaffected: %s", got)
-	}
-
-	// Now the owner can.
-	e.doWith(http.MethodDelete, "/v1/intents/"+a, `"1"`, "").want(t, http.StatusAccepted)
-	eventually(t, "a to be gone", 10*time.Second, func() bool {
-		return e.do(http.MethodGet, "/v1/intents/"+a, "").status == http.StatusNotFound
-	})
-	if got := e.fakeTypes(); got != "" {
-		t.Errorf("fake_cloud: %s, want empty", got)
-	}
-}
-
 // The checks hold when two requests race past the API: the compiler and
 // the database refuse what the API's preview would have.
 func TestBackstops(t *testing.T) {
@@ -151,6 +115,9 @@ func TestBackstops(t *testing.T) {
 
 	b := e.post(sharedBody("billing", "b", "core-logs", 90)).want(t, http.StatusAccepted).str("id")
 	e.waitReady(b)
+	// The owner changes the log bucket, so b can't take it over as it is now.
+	e.doWith(http.MethodPut, "/v1/intents/"+a, `"1"`, sharedBody("payments", "a", "core-logs", 60)).want(t, http.StatusAccepted)
+	e.waitGeneration(a, 2)
 
 	// The database refuses to close a node another intent uses (TR002),
 	// whoever asks.

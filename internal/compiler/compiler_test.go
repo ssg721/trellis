@@ -61,6 +61,8 @@ type noCompiler struct{}
 
 func (noCompiler) Commit(context.Context, store.DBTX, uuid.UUID) error { return nil }
 
+func (noCompiler) CommitLocked(context.Context, store.DBTX, uuid.UUID) error { return nil }
+
 func (noCompiler) Hold(context.Context, store.DBTX, uuid.UUID, *core.CompileError) error { return nil }
 
 // shares is an intent type with n shared buckets, keyed on vars.prefix.
