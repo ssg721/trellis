@@ -14,7 +14,7 @@ import (
 )
 
 const getIntent = `-- name: GetIntent :one
-SELECT id, request, definition, version, team, name, vars, request_hash, status, generation, compiled_generation, realized_generation, outputs, compiled_outputs, resolved, errors, dimensions, delete_requested_at, compile_held_generation, compile_held_until, created_at, updated_at, deleted_at
+SELECT id, request, definition, version, team, name, vars, request_hash, status, generation, compiled_generation, realized_generation, outputs, compiled_outputs, resolved, errors, dimensions, idempotency_key, delete_requested_at, compile_held_generation, compile_held_until, created_at, updated_at, deleted_at
 FROM trellis.intents
 WHERE id = $1
 `
@@ -40,6 +40,7 @@ func (q *Queries) GetIntent(ctx context.Context, id uuid.UUID) (TrellisIntent, e
 		&i.Resolved,
 		&i.Errors,
 		&i.Dimensions,
+		&i.IdempotencyKey,
 		&i.DeleteRequestedAt,
 		&i.CompileHeldGeneration,
 		&i.CompileHeldUntil,
@@ -51,7 +52,7 @@ func (q *Queries) GetIntent(ctx context.Context, id uuid.UUID) (TrellisIntent, e
 }
 
 const getIntentForUpdate = `-- name: GetIntentForUpdate :one
-SELECT id, request, definition, version, team, name, vars, request_hash, status, generation, compiled_generation, realized_generation, outputs, compiled_outputs, resolved, errors, dimensions, delete_requested_at, compile_held_generation, compile_held_until, created_at, updated_at, deleted_at
+SELECT id, request, definition, version, team, name, vars, request_hash, status, generation, compiled_generation, realized_generation, outputs, compiled_outputs, resolved, errors, dimensions, idempotency_key, delete_requested_at, compile_held_generation, compile_held_until, created_at, updated_at, deleted_at
 FROM trellis.intents
 WHERE id = $1
 FOR UPDATE
@@ -80,6 +81,50 @@ func (q *Queries) GetIntentForUpdate(ctx context.Context, id uuid.UUID) (Trellis
 		&i.Resolved,
 		&i.Errors,
 		&i.Dimensions,
+		&i.IdempotencyKey,
+		&i.DeleteRequestedAt,
+		&i.CompileHeldGeneration,
+		&i.CompileHeldUntil,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
+const getLiveIntentByIdempotencyKey = `-- name: GetLiveIntentByIdempotencyKey :one
+SELECT id, request, definition, version, team, name, vars, request_hash, status, generation, compiled_generation, realized_generation, outputs, compiled_outputs, resolved, errors, dimensions, idempotency_key, delete_requested_at, compile_held_generation, compile_held_until, created_at, updated_at, deleted_at FROM trellis.intents
+WHERE definition = $1 AND idempotency_key = CAST($2 AS jsonb)
+  AND deleted_at IS NULL
+`
+
+type GetLiveIntentByIdempotencyKeyParams struct {
+	Definition     string
+	IdempotencyKey json.RawMessage
+}
+
+func (q *Queries) GetLiveIntentByIdempotencyKey(ctx context.Context, arg GetLiveIntentByIdempotencyKeyParams) (TrellisIntent, error) {
+	row := q.db.QueryRow(ctx, getLiveIntentByIdempotencyKey, arg.Definition, arg.IdempotencyKey)
+	var i TrellisIntent
+	err := row.Scan(
+		&i.ID,
+		&i.Request,
+		&i.Definition,
+		&i.Version,
+		&i.Team,
+		&i.Name,
+		&i.Vars,
+		&i.RequestHash,
+		&i.Status,
+		&i.Generation,
+		&i.CompiledGeneration,
+		&i.RealizedGeneration,
+		&i.Outputs,
+		&i.CompiledOutputs,
+		&i.Resolved,
+		&i.Errors,
+		&i.Dimensions,
+		&i.IdempotencyKey,
 		&i.DeleteRequestedAt,
 		&i.CompileHeldGeneration,
 		&i.CompileHeldUntil,
@@ -91,7 +136,7 @@ func (q *Queries) GetIntentForUpdate(ctx context.Context, id uuid.UUID) (Trellis
 }
 
 const getLiveIntentByRequest = `-- name: GetLiveIntentByRequest :one
-SELECT id, request, definition, version, team, name, vars, request_hash, status, generation, compiled_generation, realized_generation, outputs, compiled_outputs, resolved, errors, dimensions, delete_requested_at, compile_held_generation, compile_held_until, created_at, updated_at, deleted_at
+SELECT id, request, definition, version, team, name, vars, request_hash, status, generation, compiled_generation, realized_generation, outputs, compiled_outputs, resolved, errors, dimensions, idempotency_key, delete_requested_at, compile_held_generation, compile_held_until, created_at, updated_at, deleted_at
 FROM trellis.intents
 WHERE request_hash = sha256(CAST(CAST(CAST($1 AS jsonb) AS text) AS bytea))
   AND deleted_at IS NULL
@@ -120,6 +165,7 @@ func (q *Queries) GetLiveIntentByRequest(ctx context.Context, request json.RawMe
 		&i.Resolved,
 		&i.Errors,
 		&i.Dimensions,
+		&i.IdempotencyKey,
 		&i.DeleteRequestedAt,
 		&i.CompileHeldGeneration,
 		&i.CompileHeldUntil,
@@ -131,7 +177,7 @@ func (q *Queries) GetLiveIntentByRequest(ctx context.Context, request json.RawMe
 }
 
 const getLiveIntentByTeamName = `-- name: GetLiveIntentByTeamName :one
-SELECT id, request, definition, version, team, name, vars, request_hash, status, generation, compiled_generation, realized_generation, outputs, compiled_outputs, resolved, errors, dimensions, delete_requested_at, compile_held_generation, compile_held_until, created_at, updated_at, deleted_at
+SELECT id, request, definition, version, team, name, vars, request_hash, status, generation, compiled_generation, realized_generation, outputs, compiled_outputs, resolved, errors, dimensions, idempotency_key, delete_requested_at, compile_held_generation, compile_held_until, created_at, updated_at, deleted_at
 FROM trellis.intents
 WHERE team = $1 AND name = $2 AND deleted_at IS NULL
 `
@@ -162,6 +208,7 @@ func (q *Queries) GetLiveIntentByTeamName(ctx context.Context, arg GetLiveIntent
 		&i.Resolved,
 		&i.Errors,
 		&i.Dimensions,
+		&i.IdempotencyKey,
 		&i.DeleteRequestedAt,
 		&i.CompileHeldGeneration,
 		&i.CompileHeldUntil,
@@ -174,15 +221,16 @@ func (q *Queries) GetLiveIntentByTeamName(ctx context.Context, arg GetLiveIntent
 
 const insertIntent = `-- name: InsertIntent :one
 
-INSERT INTO trellis.intents (request, dimensions)
-VALUES (CAST($1 AS jsonb), CAST($2 AS jsonb))
+INSERT INTO trellis.intents (request, dimensions, idempotency_key)
+VALUES (CAST($1 AS jsonb), CAST($2 AS jsonb), CAST($3 AS jsonb))
 ON CONFLICT DO NOTHING
-RETURNING id, request, definition, version, team, name, vars, request_hash, status, generation, compiled_generation, realized_generation, outputs, compiled_outputs, resolved, errors, dimensions, delete_requested_at, compile_held_generation, compile_held_until, created_at, updated_at, deleted_at
+RETURNING id, request, definition, version, team, name, vars, request_hash, status, generation, compiled_generation, realized_generation, outputs, compiled_outputs, resolved, errors, dimensions, idempotency_key, delete_requested_at, compile_held_generation, compile_held_until, created_at, updated_at, deleted_at
 `
 
 type InsertIntentParams struct {
-	Request    json.RawMessage
-	Dimensions json.RawMessage
+	Request        json.RawMessage
+	Dimensions     json.RawMessage
+	IdempotencyKey json.RawMessage
 }
 
 // Queries on trellis.intents.
@@ -190,7 +238,7 @@ type InsertIntentParams struct {
 // the same request hash or the same team and name: the caller then finds out
 // which, without any lock.
 func (q *Queries) InsertIntent(ctx context.Context, arg InsertIntentParams) (TrellisIntent, error) {
-	row := q.db.QueryRow(ctx, insertIntent, arg.Request, arg.Dimensions)
+	row := q.db.QueryRow(ctx, insertIntent, arg.Request, arg.Dimensions, arg.IdempotencyKey)
 	var i TrellisIntent
 	err := row.Scan(
 		&i.ID,
@@ -210,6 +258,7 @@ func (q *Queries) InsertIntent(ctx context.Context, arg InsertIntentParams) (Tre
 		&i.Resolved,
 		&i.Errors,
 		&i.Dimensions,
+		&i.IdempotencyKey,
 		&i.DeleteRequestedAt,
 		&i.CompileHeldGeneration,
 		&i.CompileHeldUntil,
@@ -221,12 +270,16 @@ func (q *Queries) InsertIntent(ctx context.Context, arg InsertIntentParams) (Tre
 }
 
 const listIntents = `-- name: ListIntents :many
-SELECT id, request, definition, version, team, name, vars, request_hash, status, generation, compiled_generation, realized_generation, outputs, compiled_outputs, resolved, errors, dimensions, delete_requested_at, compile_held_generation, compile_held_until, created_at, updated_at, deleted_at
+SELECT id, request, definition, version, team, name, vars, request_hash, status, generation, compiled_generation, realized_generation, outputs, compiled_outputs, resolved, errors, dimensions, idempotency_key, delete_requested_at, compile_held_generation, compile_held_until, created_at, updated_at, deleted_at
 FROM trellis.intents
 WHERE deleted_at IS NULL
   AND ($1::text IS NULL OR definition = $1::text)
   AND ($2::text IS NULL OR team = $2::text)
-  AND ($3::text[] IS NULL OR status = ANY($3::text[]))
+  AND ($3::text[] IS NULL OR (CASE
+    WHEN status IN ('pending', 'ready') AND (status = 'pending' OR generation <> compiled_generation OR generation <> realized_generation)
+      THEN CASE WHEN compiled_generation < generation THEN 'pending'
+                WHEN generation > 1 THEN 'updating' ELSE 'provisioning' END
+    ELSE status END) = ANY($3::text[]))
   AND dimensions @> CAST($4 AS jsonb)
   AND ($5::uuid IS NULL OR id > $5::uuid)
 ORDER BY id
@@ -277,6 +330,7 @@ func (q *Queries) ListIntents(ctx context.Context, arg ListIntentsParams) ([]Tre
 			&i.Resolved,
 			&i.Errors,
 			&i.Dimensions,
+			&i.IdempotencyKey,
 			&i.DeleteRequestedAt,
 			&i.CompileHeldGeneration,
 			&i.CompileHeldUntil,
@@ -295,12 +349,16 @@ func (q *Queries) ListIntents(ctx context.Context, arg ListIntentsParams) ([]Tre
 }
 
 const listRecentIntents = `-- name: ListRecentIntents :many
-SELECT id, request, definition, version, team, name, vars, request_hash, status, generation, compiled_generation, realized_generation, outputs, compiled_outputs, resolved, errors, dimensions, delete_requested_at, compile_held_generation, compile_held_until, created_at, updated_at, deleted_at
+SELECT id, request, definition, version, team, name, vars, request_hash, status, generation, compiled_generation, realized_generation, outputs, compiled_outputs, resolved, errors, dimensions, idempotency_key, delete_requested_at, compile_held_generation, compile_held_until, created_at, updated_at, deleted_at
 FROM trellis.intents
 WHERE deleted_at IS NULL
   AND ($1::text IS NULL OR definition = $1::text)
   AND ($2::text IS NULL OR team = $2::text)
-  AND ($3::text[] IS NULL OR status = ANY($3::text[]))
+  AND ($3::text[] IS NULL OR (CASE
+    WHEN status IN ('pending', 'ready') AND (status = 'pending' OR generation <> compiled_generation OR generation <> realized_generation)
+      THEN CASE WHEN compiled_generation < generation THEN 'pending'
+                WHEN generation > 1 THEN 'updating' ELSE 'provisioning' END
+    ELSE status END) = ANY($3::text[]))
   AND dimensions @> CAST($4 AS jsonb)
   AND ($5::uuid IS NULL
        OR (updated_at, id) < ($6::timestamptz, $5::uuid))
@@ -355,6 +413,7 @@ func (q *Queries) ListRecentIntents(ctx context.Context, arg ListRecentIntentsPa
 			&i.Resolved,
 			&i.Errors,
 			&i.Dimensions,
+			&i.IdempotencyKey,
 			&i.DeleteRequestedAt,
 			&i.CompileHeldGeneration,
 			&i.CompileHeldUntil,
@@ -375,15 +434,17 @@ func (q *Queries) ListRecentIntents(ctx context.Context, arg ListRecentIntentsPa
 const replaceIntentSpec = `-- name: ReplaceIntentSpec :one
 UPDATE trellis.intents
 SET request = CAST($1 AS jsonb), dimensions = CAST($2 AS jsonb),
+    idempotency_key = CAST($3 AS jsonb),
     generation = generation + 1, status = 'pending', errors = '[]', updated_at = now()
-WHERE id = $3 AND generation = $4
+WHERE id = $4 AND generation = $5
   AND deleted_at IS NULL AND delete_requested_at IS NULL
-RETURNING id, request, definition, version, team, name, vars, request_hash, status, generation, compiled_generation, realized_generation, outputs, compiled_outputs, resolved, errors, dimensions, delete_requested_at, compile_held_generation, compile_held_until, created_at, updated_at, deleted_at
+RETURNING id, request, definition, version, team, name, vars, request_hash, status, generation, compiled_generation, realized_generation, outputs, compiled_outputs, resolved, errors, dimensions, idempotency_key, delete_requested_at, compile_held_generation, compile_held_until, created_at, updated_at, deleted_at
 `
 
 type ReplaceIntentSpecParams struct {
 	Request            json.RawMessage
 	Dimensions         json.RawMessage
+	IdempotencyKey     json.RawMessage
 	ID                 uuid.UUID
 	ExpectedGeneration int64
 }
@@ -394,6 +455,7 @@ func (q *Queries) ReplaceIntentSpec(ctx context.Context, arg ReplaceIntentSpecPa
 	row := q.db.QueryRow(ctx, replaceIntentSpec,
 		arg.Request,
 		arg.Dimensions,
+		arg.IdempotencyKey,
 		arg.ID,
 		arg.ExpectedGeneration,
 	)
@@ -416,6 +478,7 @@ func (q *Queries) ReplaceIntentSpec(ctx context.Context, arg ReplaceIntentSpecPa
 		&i.Resolved,
 		&i.Errors,
 		&i.Dimensions,
+		&i.IdempotencyKey,
 		&i.DeleteRequestedAt,
 		&i.CompileHeldGeneration,
 		&i.CompileHeldUntil,
@@ -432,7 +495,7 @@ SET delete_requested_at = now(), generation = generation + 1, status = 'deleting
     errors = '[]', updated_at = now()
 WHERE id = $1 AND generation = $2
   AND deleted_at IS NULL AND delete_requested_at IS NULL
-RETURNING id, request, definition, version, team, name, vars, request_hash, status, generation, compiled_generation, realized_generation, outputs, compiled_outputs, resolved, errors, dimensions, delete_requested_at, compile_held_generation, compile_held_until, created_at, updated_at, deleted_at
+RETURNING id, request, definition, version, team, name, vars, request_hash, status, generation, compiled_generation, realized_generation, outputs, compiled_outputs, resolved, errors, dimensions, idempotency_key, delete_requested_at, compile_held_generation, compile_held_until, created_at, updated_at, deleted_at
 `
 
 type RequestDeleteParams struct {
@@ -462,6 +525,7 @@ func (q *Queries) RequestDelete(ctx context.Context, arg RequestDeleteParams) (T
 		&i.Resolved,
 		&i.Errors,
 		&i.Dimensions,
+		&i.IdempotencyKey,
 		&i.DeleteRequestedAt,
 		&i.CompileHeldGeneration,
 		&i.CompileHeldUntil,

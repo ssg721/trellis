@@ -31,7 +31,12 @@ curl -X POST localhost:8080/v1/intents -d '{
     "account": "111111111111", "region": "us-east-1",
     "service_name": "com.amazonaws.us-east-1.sqs",
     "dns_name": "sqs",
-    "security_groups": ["endpoints"]
+    "security_groups": ["endpoints"],
+    "environment": "development",
+    "business_unit": "payments",
+    "tenant": "example-tenant",
+    "orgId": "example-org",
+    "endpoint_type": "interface"
   }}'
 ```
 

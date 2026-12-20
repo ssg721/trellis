@@ -111,7 +111,7 @@ func TestAWSNeverLosesABucket(t *testing.T) {
 			if then == "change" {
 				e.doWith(http.MethodPut, "/v1/intents/"+id, `"1"`, strings.Replace(ledger, `"retention_days":30`, `"retention_days":7`, 1)).want(t, http.StatusAccepted)
 				eventually(t, "the change to be applied", 40*time.Second, func() bool {
-					return e.do(http.MethodGet, "/v1/intents/"+id, "").body["ready"] == true
+					return e.do(http.MethodGet, "/v1/intents/"+id, "").str("status") == "ready"
 				})
 				if got := strings.Join(cloud.Operations(), ", "); got != "CREATE AWS::S3::Bucket, UPDATE AWS::S3::Bucket" {
 					t.Errorf("want one bucket made and changed, got %s", got)

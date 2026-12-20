@@ -98,6 +98,7 @@ paths:
           returns `200` with that intent, even if its version has since been
           deprecated.
         - The same `team` and `name` with a different body is `409`.
+        - A different request with the same template-defined uniqueness inputs returns `409 IDEMPOTENCY_CONFLICT`, across teams and template versions that declare the same key.
       requestBody:
         required: true
         content:
@@ -105,6 +106,24 @@ paths:
             schema:
               $ref: '#/components/schemas/CreateIntentRequest'
             examples:
+              interfaceEndpoint:
+                summary: One endpoint per account, endpoint type and organization (version 4)
+                value:
+                  definition: interface-endpoint
+                  version: 4
+                  team: payments
+                  name: sqs
+                  vars:
+                    account: '634781127708'
+                    region: us-east-1
+                    service_name: com.amazonaws.us-east-1.sqs
+                    dns_name: sqs
+                    security_groups: [endpoints]
+                    environment: development
+                    business_unit: payments
+                    tenant: example-tenant
+                    orgId: example-org
+                    endpoint_type: interface
               pinnedVersion:
                 summary: With an explicit version (recommended for clients that retry)
                 value:
@@ -162,7 +181,7 @@ paths:
     get:
       operationId: getIntent
       summary: Get an intent
-      description: The intent's vars (secrets masked), version, status, generations and, once ready, its outputs.
+      description: The intent's vars (secrets masked), version, status, revision and, once ready, its outputs.
       parameters:
         - name: id
           in: path
@@ -322,7 +341,9 @@ paths:
         Live resources across all graphs, filtered by any of `provider`,
         `type`, `phase`, `definition` and `team` (of an intent using it), and
         `dimensions[key]=value`. For operators: unlike intents, resources show
-        targets and cloud ids.
+        targets and cloud ids. Effective template tags are included in resource
+        dimensions when compiled, using their tag names. Explicit dimensions
+        take precedence on a name collision.
       parameters:
         - name: provider
           in: query
@@ -534,13 +555,13 @@ components:
         name:
           $ref: '#/components/schemas/Name'
         vars:
-          description: The intent type's contract. Checked at runtime against the version's `vars` schema.
+          description: The template-defined inputs, including tag inputs. Checked against the version's vars schema; x-idempotency-keys lists inputs that must be unique together within this intent definition.
           type: object
           x-go-type: json.RawMessage  # kept as raw JSON bytes; see the note under components
 
     IntentStatus:
       type: string
-      enum: [pending, ready, blocked, failed, deleting]
+      enum: [pending, provisioning, updating, ready, blocked, failed, deleting, deleted]
 
     IntentSort:
       type: string
@@ -548,7 +569,7 @@ components:
       default: id
 
     Intent:
-      description: An intent as stored. Never contains resolved targets, account IDs or resources.
+      description: A request and its current progress. Inputs include defaults and mask secrets.
       type: object
       additionalProperties: false
       required:
@@ -558,12 +579,9 @@ components:
         - team
         - name
         - vars
-        - dimensions
         - status
-        - ready
-        - generation
-        - compiled_generation
-        - realized_generation
+        - message
+        - revision
         - outputs
         - errors
         - created_at
@@ -584,24 +602,13 @@ components:
           description: As stored, with defaults filled. Secret vars show as `***`.
           type: object
           x-go-type: json.RawMessage  # kept as raw JSON bytes; see the note under components
-        dimensions:
-          description: Queryable values, taken from vars the intent type marks as dimensions.
-          type: object
-          additionalProperties:
-            type: string
         status:
           $ref: '#/components/schemas/IntentStatus'
-        ready:
-          description: True when the three generations are equal and `outputs` is filled.
-          type: boolean
-        generation:
-          description: The latest spec asked for. Written by the API.
-          $ref: '#/components/schemas/Generation'
-        compiled_generation:
-          description: The latest spec written to the graph. Written by the compiler.
-          $ref: '#/components/schemas/Generation'
-        realized_generation:
-          description: The latest spec fully applied in the cloud. Written by the reconciler.
+        message:
+          description: A plain-language explanation of the current progress or problem.
+          type: string
+        revision:
+          description: Revision of the requested settings. Use ETag and If-Match for conditional updates.
           $ref: '#/components/schemas/Generation'
         outputs:
           description: What the intent type returns, once ready. Null until then.
@@ -834,6 +841,7 @@ components:
         - IMMUTABLE_FIELD
         - NO_MIGRATION_PATH
         - NAME_CONFLICT
+        - IDEMPOTENCY_CONFLICT
         - SHARED_RESOURCE_CONFLICT
         - RESOURCE_IN_USE
         - INTENT_DELETING
@@ -880,7 +888,7 @@ components:
         type: string
         format: uri-reference
     ETag:
-      description: The intent's `generation`, quoted. Send it as `If-Match` when replacing the intent.
+      description: The intent's `revision`, quoted. Send it as `If-Match` when replacing the intent.
       schema:
         type: string
         pattern: '^"[0-9]+"$'
@@ -955,6 +963,7 @@ components:
         `details` names the vars that differ.
         `RESOURCE_IN_USE`: the change would remove or re-key a shared resource
         other intents still use.
+        `IDEMPOTENCY_CONFLICT`: another live intent already holds the template-defined uniqueness key.
         `INTENT_DELETING`: the intent is being deleted; it can no longer change.
       content:
         application/json:
@@ -978,7 +987,7 @@ components:
                     - field: vars.cidr
                       message: differs from the shared resource's owner
     PreconditionFailed:
-      description: '`PRECONDITION_FAILED`: `If-Match` names an older generation. Read the intent again and retry.'
+      description: '`PRECONDITION_FAILED`: `If-Match` names an older revision. Read the intent again and retry.'
       content:
         application/json:
           schema:
@@ -1016,13 +1025,9 @@ components:
           retention_days: 30
           data_classification: internal
           kms_key: '***'
-        dimensions:
-          data_classification: internal
         status: pending
-        ready: false
-        generation: 1
-        compiled_generation: 0
-        realized_generation: 0
+        revision: 1
+        message: Request accepted. Preparing your resources.
         outputs: null
         errors: []
         created_at: '2026-12-13T10:15:00Z'

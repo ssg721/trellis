@@ -77,15 +77,20 @@ func setup(ctx context.Context, url string, out io.Writer) error {
 		return err
 	}
 	if present {
-		// There are no migrations yet, so say
-		// so here, not with a missing column later.
+		// Reject unsupported legacy layouts before applying additive upgrades.
 		var current bool
 		err := conn.QueryRow(ctx, `select exists (select 1 from information_schema.columns
 			where table_schema = 'trellis' and table_name = 'node_status' and column_name = 'open_call')`).Scan(&current)
 		if err == nil && !current {
 			err = errors.New("this database was made by an older version of Trellis; start again with make db-reset (it deletes every intent)")
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		if _, err := conn.Exec(ctx, sqlschema.IdempotencyUpgrade); err != nil {
+			return fmt.Errorf("upgrade intent uniqueness: %w", err)
+		}
+		return nil
 	}
 	fmt.Fprintln(out, "Applying the schema")
 	if _, err := conn.Exec(ctx, sqlschema.Schema); err != nil {

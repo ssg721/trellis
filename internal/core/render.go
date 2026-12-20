@@ -152,6 +152,18 @@ func renderResource(t *CompiledTemplate, name, intentID string, vars map[string]
 		}
 		*part.to = values
 	}
+	// Effective template tags are queryable dimensions. Explicit dimensions win
+	// on collisions, preserving the template author's existing dimension contract.
+	if out.Kind == KindManaged {
+		dimensions := make(map[string]any, len(out.Tags)+len(out.Dimensions))
+		for key, value := range out.Tags {
+			dimensions[key] = value
+		}
+		for key, value := range out.Dimensions {
+			dimensions[key] = value
+		}
+		out.Dimensions = dimensions
+	}
 	for _, d := range r.DependsOn {
 		ctx.deps[d] = true
 	}

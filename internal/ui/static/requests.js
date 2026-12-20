@@ -3,7 +3,7 @@
 import { api, errorOf, contract, parseExact, h, banner, announce, clock, kv, summary } from './lib.js';
 
 // ---------------------------------------------------------------------------
-// Where a request is. Read from its status and generations; the API decides.
+// Where a request is. Read from its status and revision; the API decides.
 
 // place is the section of the board a request belongs in.
 export function place(i) {
@@ -16,21 +16,13 @@ export function place(i) {
 // progress is the steps a request goes through, and one line on where it is.
 function progress(i) {
   const stuck = place(i) === 'attention';
-  const planned = i.compiled_generation >= i.generation;
-  const retrying = !stuck && i.errors.length > 0;
   const now = stuck ? 'bad' : 'now';
-  if (i.status === 'deleting') {
-    return { steps: [['done', 'Delete accepted'], [now, 'Removing resources']],
-      line: stuck ? 'Can\'t remove resources' : retrying ? 'Removing, trying again' : 'Removing resources' };
-  }
-  const first = i.generation === 1;
-  const again = i.realized_generation === i.generation; // was ready, being put right
-  const doing = again ? 'Putting resources back in place' : first ? 'Creating resources' : 'Applying the change';
+  const first = i.revision === 1;
+  const doing = i.status === 'deleting' ? 'Removing resources' : first ? 'Creating resources' : 'Applying the change';
   return {
-    steps: [['done', first ? 'Request accepted' : `Change ${i.generation - 1} accepted`],
-      [planned ? 'done' : now, 'Resources planned'],
-      [planned ? now : 'todo', doing]],
-    line: stuck ? (!planned ? 'Can\'t plan resources' : first ? 'Can\'t create resources' : 'Can\'t apply the change') : retrying ? 'Hit a problem, trying again' : planned ? doing : 'Planning resources',
+    steps: [['done', i.status === 'deleting' ? 'Delete accepted' : first ? 'Request accepted' : `Change ${i.revision - 1} accepted`],
+      [now, doing]],
+    line: i.message,
   };
 }
 
@@ -38,7 +30,7 @@ function since(i) {
   const s = place(i);
   if (s === 'attention') return clock(i.updated_at, 'For ', '');
   if (s === 'recent') return clock(i.updated_at);
-  return i.status === 'pending' && i.generation === 1 && !i.realized_generation
+  return i.revision === 1
     ? clock(i.created_at, 'Started ') : clock(i.updated_at, 'Updated ');
 }
 
@@ -192,7 +184,7 @@ export class Board {
         h('div', { class: 'muted' }, this.type ? i.team : `${i.team}, ${i.definition}`)),
       h('div', { class: 'asked' }, asked.length ? asked : h('span', { class: 'muted' }, 'Default settings')),
       h('div', { class: 'state' }, p ? [track(p.steps), p.line]
-        : ['Ready', i.generation > 1 ? h('span', { class: 'muted' }, `, changed ${times(i.generation - 1)}`) : null]),
+        : ['Ready', i.revision > 1 ? h('span', { class: 'muted' }, `, changed ${times(i.revision - 1)}`) : null]),
       h('div', { class: 'when muted' }, since(i)),
       problem);
   }
@@ -273,7 +265,7 @@ class Panel {
       h('section', {}, h('h3', {}, 'Settings'), Object.keys(exact.vars).length ? kv(exact.vars, false, vars) : h('p', { class: 'muted' }, 'No settings.')),
       h('section', {}, h('h3', {}, 'Details'), kv({
         Created: new Date(i.created_at).toLocaleString(), 'Last update': new Date(i.updated_at).toLocaleString(),
-        Changes: i.generation - 1 - (i.status === 'deleting' ? 1 : 0), ID: i.id,
+        Changes: i.revision - 1 - (i.status === 'deleting' ? 1 : 0), ID: i.id,
       })),
     ].filter(Boolean));
     this.drawActions(i);

@@ -66,7 +66,7 @@ func TestErrorClasses(t *testing.T) {
 		e.fault("AWS::S3::Bucket", "transient", "THROTTLED", 2)
 		id := e.post(ledger).want(t, http.StatusAccepted).str("id")
 
-		r := e.waitStatus(id, "pending")
+		r := e.waitStatus(id, "provisioning")
 		eventually(t, "the throttling error on the intent", 10*time.Second, func() bool {
 			r = e.do(http.MethodGet, "/v1/intents/"+id, "")
 			return strings.Join(intentErrors(r), ",") == "transient/THROTTLED"
@@ -102,8 +102,8 @@ func TestErrorClasses(t *testing.T) {
 		if got := e.bucketStatus(); got != "failed|1" {
 			t.Errorf("a failed node is tried once: %s", got)
 		}
-		if r.body["ready"] != false {
-			t.Errorf("ready: %v", r.body["ready"])
+		if r.str("status") == "ready" {
+			t.Errorf("unexpected status: %s", r.str("status"))
 		}
 	})
 
@@ -199,7 +199,7 @@ func TestReadFailureBacksOff(t *testing.T) {
 	if got := e.bucketStatus(); !strings.HasPrefix(got, "ready|") || got == "ready|0" {
 		t.Errorf("bucket after failed reads: %s, want ready with attempts counted", got)
 	}
-	if r := e.do(http.MethodGet, "/v1/intents/"+id, ""); r.body["ready"] != true || len(intentErrors(r)) != 0 {
+	if r := e.do(http.MethodGet, "/v1/intents/"+id, ""); r.str("status") != "ready" || len(intentErrors(r)) != 0 {
 		t.Errorf("a failed read changes nothing users see: %v", r.body)
 	}
 

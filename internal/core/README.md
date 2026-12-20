@@ -106,3 +106,5 @@ A failed delete or read is different: the resource stays `deleting` or `ready`, 
 4. **Never read a request's number as a `float64`.** It loses digits.
 
 For the template format, see [a template in use](../../templates/interface-endpoint.yaml).
+
+Effective tags on managed resources are also stored as query dimensions during rendering, after tag defaults and resource overrides are applied. Explicit resource dimensions override matching tag keys. Lookups do not receive tag dimensions. Query keys preserve tag names (for example `endpointType`, not the input var `endpoint_type`). This does not change which vars are marked as intent dimensions.

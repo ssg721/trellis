@@ -27,12 +27,12 @@ The sidebar lists the intent types. Each one shows how many requests are in prog
 
 Everything on screen refreshes every 2 seconds while the tab is visible, and only redraws when something changed. Delete takes two clicks, so it can't happen by accident.
 
-A request on the page is an intent. The page reads where it is from its `status`, `errors` and generations:
+A request on the page is an intent. The page reads where it is from its `status`, `message`, `errors` and `revision`:
 
 | Section | Intents that are |
 |---|---|
 | Needs attention | `blocked`, `failed`, or `deleting` with an error that isn't `transient` |
-| In progress | `pending`, or `deleting` normally |
+| In progress | `pending`, `provisioning`, `updating`, or `deleting` normally |
 | Recent | `ready` |
 
 ## How the form is built

@@ -12,7 +12,7 @@ imports: [aws/account@1]
 
 versions:
   1:
-    status: active
+    status: deprecated
     roles: { default: aws }
     vars:
       service_name:
@@ -78,6 +78,363 @@ versions:
           PrivateDnsEnabled: false # it has the DNS record below instead
         tags:
           Name: "${vars.dns_name}.${vars.zone_name}"
+      record:
+        type: AWS::Route53::RecordSet
+        properties:
+          HostedZoneId: "${zone.Id}"
+          Name: "${vars.dns_name}.${vars.zone_name}"
+          Type: A
+          AliasTarget:
+            DNSName: "${endpoint.DnsName}"
+            HostedZoneId: "${endpoint.DnsHostedZoneId}"
+            EvaluateTargetHealth: false
+
+    outputs:
+      dns_name: "${record.Name}"
+      endpoint_id: "${endpoint.Id}"
+      endpoint_dns_name: "${endpoint.DnsName}"
+
+  2:
+    status: deprecated
+    roles: { default: aws }
+    vars:
+      service_name:
+        type: string
+        pattern: '^[a-z0-9][a-z0-9.-]{0,254}$'
+        immutable: true
+        dimension: true
+        title: Endpoint service, such as com.amazonaws.us-east-1.sqs
+      dns_name:
+        type: string
+        pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$'
+        immutable: true
+        title: The part before the zone, such as sqs
+      zone_name:
+        type: string
+        pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$'
+        # Change this to your own zone before you publish.
+        default: trellis.internal
+        immutable: true
+        title: An existing hosted zone in the same account
+      subnet_name:
+        type: string
+        minLength: 1
+        maxLength: 100
+        default: private
+        title: Use the subnets with this text in their name
+      security_groups:
+        type: array
+        items: { type: string, minLength: 1, maxLength: 255 }
+        minItems: 1
+        maxItems: 5
+        uniqueItems: true
+        title: Names of existing groups to attach, in the subnets' VPC
+
+      environment:
+        type: string
+        minLength: 1
+        maxLength: 256
+        title: Environment
+      business_unit:
+        type: string
+        minLength: 1
+        maxLength: 256
+        title: Business unit
+      tenant:
+        type: string
+        minLength: 1
+        maxLength: 256
+        title: Tenant
+      org:
+        type: string
+        minLength: 1
+        maxLength: 256
+        title: Organization
+      endpoint_type:
+        type: string
+        minLength: 1
+        maxLength: 256
+        title: Endpoint type tag
+
+    resources:
+      # One subnet in each Availability Zone the service covers: AWS takes no
+      # more. They also say which VPC the endpoint goes in.
+      subnets:
+        type: AWS::EC2::Subnet
+        lookup:
+          name_contains: "${vars.subnet_name}"
+          one_per_zone: true
+          for_endpoint_service: "${vars.service_name}"
+      security_groups:
+        type: AWS::EC2::SecurityGroup
+        lookup: { names: "${vars.security_groups}", vpc: "${subnets.VpcId}" }
+      zone:
+        type: AWS::Route53::HostedZone
+        lookup:
+          name: "${vars.zone_name}"
+          vpc: "${subnets.VpcId}"
+          for_new_record: "${vars.dns_name}.${vars.zone_name}" # stops if the name is taken
+
+      endpoint:
+        type: AWS::EC2::VPCEndpoint
+        depends_on: [zone] # it costs money, so not before there is a place for its name
+        properties:
+          VpcEndpointType: Interface
+          ServiceName: "${vars.service_name}"
+          VpcId: "${subnets.VpcId}"
+          SubnetIds: "${subnets.Ids}"
+          SecurityGroupIds: "${security_groups.Ids}"
+          PrivateDnsEnabled: false # it has the DNS record below instead
+        tags:
+          Name: "${vars.dns_name}.${vars.zone_name}"
+          environment: "${vars.environment}"
+          business_unit: "${vars.business_unit}"
+          tenant: "${vars.tenant}"
+          org: "${vars.org}"
+          endpointType: "${vars.endpoint_type}"
+      record:
+        type: AWS::Route53::RecordSet
+        properties:
+          HostedZoneId: "${zone.Id}"
+          Name: "${vars.dns_name}.${vars.zone_name}"
+          environment: "${vars.environment}"
+          business_unit: "${vars.business_unit}"
+          tenant: "${vars.tenant}"
+          org: "${vars.org}"
+          endpointType: "${vars.endpoint_type}"
+          Type: A
+          AliasTarget:
+            DNSName: "${endpoint.DnsName}"
+            HostedZoneId: "${endpoint.DnsHostedZoneId}"
+            EvaluateTargetHealth: false
+
+    outputs:
+      dns_name: "${record.Name}"
+      endpoint_id: "${endpoint.Id}"
+      endpoint_dns_name: "${endpoint.DnsName}"
+
+  3:
+    status: deprecated
+    idempotency_keys: [account, endpoint_type, orgId]
+    roles: { default: aws }
+    vars:
+      service_name:
+        type: string
+        pattern: '^[a-z0-9][a-z0-9.-]{0,254}$'
+        immutable: true
+        dimension: true
+        title: Endpoint service, such as com.amazonaws.us-east-1.sqs
+      dns_name:
+        type: string
+        pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$'
+        immutable: true
+        title: The part before the zone, such as sqs
+      zone_name:
+        type: string
+        pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$'
+        # Change this to your own zone before you publish.
+        default: trellis.internal
+        immutable: true
+        title: An existing hosted zone in the same account
+      subnet_name:
+        type: string
+        minLength: 1
+        maxLength: 100
+        default: private
+        title: Use the subnets with this text in their name
+      security_groups:
+        type: array
+        items: { type: string, minLength: 1, maxLength: 255 }
+        minItems: 1
+        maxItems: 5
+        uniqueItems: true
+        title: Names of existing groups to attach, in the subnets' VPC
+
+      environment:
+        type: string
+        minLength: 1
+        maxLength: 256
+        title: Environment
+      business_unit:
+        type: string
+        minLength: 1
+        maxLength: 256
+        title: Business unit
+      tenant:
+        type: string
+        minLength: 1
+        maxLength: 256
+        title: Tenant
+      orgId:
+        immutable: true
+        type: string
+        minLength: 1
+        maxLength: 256
+        title: Organization
+      endpoint_type:
+        immutable: true
+        type: string
+        minLength: 1
+        maxLength: 256
+        title: Endpoint type tag
+
+    resources:
+      # One subnet in each Availability Zone the service covers: AWS takes no
+      # more. They also say which VPC the endpoint goes in.
+      subnets:
+        type: AWS::EC2::Subnet
+        lookup:
+          name_contains: "${vars.subnet_name}"
+          one_per_zone: true
+          for_endpoint_service: "${vars.service_name}"
+      security_groups:
+        type: AWS::EC2::SecurityGroup
+        lookup: { names: "${vars.security_groups}", vpc: "${subnets.VpcId}" }
+      zone:
+        type: AWS::Route53::HostedZone
+        lookup:
+          name: "${vars.zone_name}"
+          vpc: "${subnets.VpcId}"
+          for_new_record: "${vars.dns_name}.${vars.zone_name}" # stops if the name is taken
+
+      endpoint:
+        type: AWS::EC2::VPCEndpoint
+        depends_on: [zone] # it costs money, so not before there is a place for its name
+        properties:
+          VpcEndpointType: Interface
+          ServiceName: "${vars.service_name}"
+          VpcId: "${subnets.VpcId}"
+          SubnetIds: "${subnets.Ids}"
+          SecurityGroupIds: "${security_groups.Ids}"
+          PrivateDnsEnabled: false # it has the DNS record below instead
+        tags:
+          Name: "${vars.dns_name}.${vars.zone_name}"
+          environment: "${vars.environment}"
+          business_unit: "${vars.business_unit}"
+          tenant: "${vars.tenant}"
+          orgId: "${vars.orgId}"
+          endpointType: "${vars.endpoint_type}"
+      record:
+        type: AWS::Route53::RecordSet
+        properties:
+          HostedZoneId: "${zone.Id}"
+          Name: "${vars.dns_name}.${vars.zone_name}"
+          Type: A
+          AliasTarget:
+            DNSName: "${endpoint.DnsName}"
+            HostedZoneId: "${endpoint.DnsHostedZoneId}"
+            EvaluateTargetHealth: false
+
+    outputs:
+      dns_name: "${record.Name}"
+      endpoint_id: "${endpoint.Id}"
+      endpoint_dns_name: "${endpoint.DnsName}"
+
+  4:
+    status: active
+    idempotency_keys: [account, endpoint_type, orgId]
+    roles: { default: aws }
+    vars:
+      service_name:
+        type: string
+        pattern: '^[a-z0-9][a-z0-9.-]{0,254}$'
+        immutable: true
+        dimension: true
+        title: Endpoint service, such as com.amazonaws.us-east-1.sqs
+      dns_name:
+        type: string
+        pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$'
+        immutable: true
+        title: The part before the zone, such as sqs
+      zone_name:
+        type: string
+        pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$'
+        # Change this to your own zone before you publish.
+        default: trellis.internal
+        immutable: true
+        title: An existing hosted zone in the same account
+      subnet_name:
+        type: string
+        minLength: 1
+        maxLength: 100
+        default: private
+        title: Use the subnets with this text in their name
+      security_groups:
+        type: array
+        items: { type: string, minLength: 1, maxLength: 255 }
+        minItems: 1
+        maxItems: 5
+        uniqueItems: true
+        title: Names of existing groups to attach, in the subnets' VPC
+
+      environment:
+        type: string
+        minLength: 1
+        maxLength: 256
+        title: Environment
+      business_unit:
+        type: string
+        minLength: 1
+        maxLength: 256
+        title: Business unit
+      tenant:
+        type: string
+        minLength: 1
+        maxLength: 256
+        title: Tenant
+      orgId:
+        immutable: true
+        type: string
+        minLength: 1
+        maxLength: 256
+        title: Organization
+      endpoint_type:
+        immutable: true
+        type: string
+        minLength: 1
+        maxLength: 256
+        title: Endpoint type tag
+
+    # Every managed resource inherits these tags and their query dimensions.
+    # Providers write AWS tags only for resource types that support them.
+    resource_defaults:
+      tags:
+        Name: "${vars.dns_name}.${vars.zone_name}"
+        environment: "${vars.environment}"
+        business_unit: "${vars.business_unit}"
+        tenant: "${vars.tenant}"
+        orgId: "${vars.orgId}"
+        endpointType: "${vars.endpoint_type}"
+
+    resources:
+      # One subnet in each Availability Zone the service covers: AWS takes no
+      # more. They also say which VPC the endpoint goes in.
+      subnets:
+        type: AWS::EC2::Subnet
+        lookup:
+          name_contains: "${vars.subnet_name}"
+          one_per_zone: true
+          for_endpoint_service: "${vars.service_name}"
+      security_groups:
+        type: AWS::EC2::SecurityGroup
+        lookup: { names: "${vars.security_groups}", vpc: "${subnets.VpcId}" }
+      zone:
+        type: AWS::Route53::HostedZone
+        lookup:
+          name: "${vars.zone_name}"
+          vpc: "${subnets.VpcId}"
+          for_new_record: "${vars.dns_name}.${vars.zone_name}" # stops if the name is taken
+
+      endpoint:
+        type: AWS::EC2::VPCEndpoint
+        depends_on: [zone] # it costs money, so not before there is a place for its name
+        properties:
+          VpcEndpointType: Interface
+          ServiceName: "${vars.service_name}"
+          VpcId: "${subnets.VpcId}"
+          SubnetIds: "${subnets.Ids}"
+          SecurityGroupIds: "${security_groups.Ids}"
+          PrivateDnsEnabled: false # it has the DNS record below instead
       record:
         type: AWS::Route53::RecordSet
         properties:

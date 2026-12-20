@@ -42,10 +42,10 @@ func TestLookupRenders(t *testing.T) {
 		t.Fatal(err)
 	}
 	network, thing := got[0], got[1]
-	if props, _ := EncodeJSON(network.Properties); network.Kind != KindLookup || string(props) != `{"name_contains":"private"}` || len(network.Tags) != 0 {
+	if props, _ := EncodeJSON(network.Properties); network.Kind != KindLookup || string(props) != `{"name_contains":"private"}` || len(network.Tags) != 0 || len(network.Dimensions) != 0 {
 		t.Errorf("lookup: %+v", network)
 	}
-	if thing.Kind != KindManaged || len(thing.DependsOn) != 1 || thing.Tags["team"] != "platform" {
+	if thing.Kind != KindManaged || len(thing.DependsOn) != 1 || thing.Tags["team"] != "platform" || thing.Dimensions["team"] != "platform" {
 		t.Errorf("managed: %+v", thing)
 	}
 }

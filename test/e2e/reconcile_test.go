@@ -45,7 +45,7 @@ func (e *env) waitReady(id string) response {
 	var r response
 	eventually(e.t, "intent "+id+" to be ready", 15*time.Second, func() bool {
 		r = e.do(http.MethodGet, "/v1/intents/"+id, "")
-		return r.body["ready"] == true
+		return r.str("status") == "ready"
 	})
 	return r
 }
@@ -63,7 +63,7 @@ func TestIntentReachesReady(t *testing.T) {
 	if arn, _ := outs["bucket_arn"].(string); !strings.HasPrefix(arn, "arn:fake:AWS::S3::Bucket:fake-") {
 		t.Errorf("outputs %v", r.body["outputs"])
 	}
-	for _, k := range []string{"generation", "compiled_generation", "realized_generation"} {
+	for _, k := range []string{"revision"} {
 		if got := r.body[k]; got == nil || got.(interface{ String() string }).String() != "1" {
 			t.Errorf("%s = %v, want 1", k, got)
 		}

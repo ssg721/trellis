@@ -15,7 +15,9 @@ import (
 
 const sqsEndpoint = `{"definition":"interface-endpoint","team":"payments","name":"sqs","vars":{
 	"account":"111111111111","region":"us-east-1","service_name":"com.amazonaws.us-east-1.sqs",
-	"dns_name":"sqs","security_groups":["endpoints"]}}`
+	"dns_name":"sqs","security_groups":["endpoints"],
+	"environment":"test-instance","business_unit":"payments",
+	"tenant":"test-tenant","orgId":"test-org","endpoint_type":"interface"}}`
 
 func startEndpoint(t *testing.T) *env {
 	t.Helper()

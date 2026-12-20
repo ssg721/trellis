@@ -108,6 +108,8 @@ create table trellis.intents (
     -- Queryable values from vars the intent type marks as dimensions.
     -- Written by the API with the request (GET /v1/intents?dimensions[k]=v).
     dimensions           jsonb       not null default '{}',
+    -- Template-selected uniqueness inputs; NULL for templates without a key.
+    idempotency_key      jsonb,
     -- Set by DELETE: the compiler closes every node, the reconciler deletes
     -- them, then deleted_at is set.
     delete_requested_at  timestamptz,
@@ -164,6 +166,11 @@ create unique index intents_live_request_hash
 create unique index intents_live_team_name
     on trellis.intents (team, name)
     where deleted_at is null;
+
+-- The key spans teams, names, regions and template versions as declared by the template.
+create unique index intents_live_idempotency_key
+    on trellis.intents (definition, idempotency_key)
+    where deleted_at is null and idempotency_key is not null;
 
 -- GET /v1/intents?dimensions[k]=v, among live intents.
 create index intents_live_dimensions

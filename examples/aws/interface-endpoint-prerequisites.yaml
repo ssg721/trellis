@@ -1,0 +1,84 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Network and DNS prerequisites looked up by the Trellis interface-endpoint intent
+
+Resources:
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.77.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - Key: Name
+          Value: trellis-interface-endpoint
+        - Key: managed-by
+          Value: trellis-prerequisites
+  PrivateSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.77.1.0/24
+      AvailabilityZone: !Select [0, !GetAZs '']
+      MapPublicIpOnLaunch: false
+      Tags:
+        - Key: Name
+          Value: trellis-private-a
+        - Key: managed-by
+          Value: trellis-prerequisites
+  PrivateSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.77.2.0/24
+      AvailabilityZone: !Select [1, !GetAZs '']
+      MapPublicIpOnLaunch: false
+      Tags:
+        - Key: Name
+          Value: trellis-private-b
+        - Key: managed-by
+          Value: trellis-prerequisites
+  EndpointSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: endpoints
+      GroupDescription: HTTPS to interface endpoints from clients in the Trellis VPC
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 10.77.0.0/16
+          Description: HTTPS from this VPC
+      Tags:
+        - Key: Name
+          Value: trellis-endpoints
+        - Key: managed-by
+          Value: trellis-prerequisites
+  PrivateHostedZone:
+    Type: AWS::Route53::HostedZone
+    Properties:
+      Name: trellis.internal
+      HostedZoneConfig:
+        Comment: Private DNS for Trellis interface endpoint intents
+      VPCs:
+        - VPCId: !Ref Vpc
+          VPCRegion: !Ref AWS::Region
+      HostedZoneTags:
+        - Key: managed-by
+          Value: trellis-prerequisites
+
+Outputs:
+  VpcId:
+    Value: !Ref Vpc
+  SubnetIds:
+    Value: !Join [',', [!Ref PrivateSubnetA, !Ref PrivateSubnetB]]
+  SubnetNameFilter:
+    Value: trellis-private
+  SecurityGroupId:
+    Value: !Ref EndpointSecurityGroup
+  SecurityGroupName:
+    Value: endpoints
+  HostedZoneId:
+    Value: !Ref PrivateHostedZone
+  HostedZoneName:
+    Value: trellis.internal

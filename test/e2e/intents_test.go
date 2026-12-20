@@ -278,12 +278,12 @@ func TestCreateAndGet(t *testing.T) {
 		t.Errorf("ETag %q", et)
 	}
 	// The graph commit happens in the request.
-	for k, want := range map[string]string{"generation": "1", "compiled_generation": "1", "realized_generation": "0"} {
+	for k, want := range map[string]string{"revision": "1"} {
 		if got := fmt.Sprint(r.body[k]); got != want {
 			t.Errorf("%s = %s, want %s", k, got, want)
 		}
 	}
-	if r.str("status") != "pending" || r.body["ready"] != false || r.body["outputs"] != nil {
+	if r.str("status") != "provisioning" || r.str("status") == "ready" || r.body["outputs"] != nil {
 		t.Errorf("new intent: %s", r.raw)
 	}
 
@@ -300,9 +300,15 @@ func TestCreateAndGet(t *testing.T) {
 			t.Errorf("POST vars.%s = %s, want %s", k, got, want)
 		}
 	}
-	if d, _ := g.body["dimensions"].(map[string]any); d["data_classification"] != "internal" {
-		t.Errorf("dimensions: %v", g.body["dimensions"])
+	for _, field := range []string{"dimensions", "ready", "generation", "compiled_generation", "realized_generation"} {
+		if _, exists := g.body[field]; exists {
+			t.Errorf("internal field %s exposed", field)
+		}
 	}
+	if g.str("message") == "" {
+		t.Error("missing progress message")
+	}
+
 }
 
 // An exact repeat gives 200 and the same intent. Key order,

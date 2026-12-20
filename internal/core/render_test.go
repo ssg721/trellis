@@ -101,3 +101,36 @@ func TestRenderOutputs(t *testing.T) {
 		t.Error("a missing output must be an error")
 	}
 }
+
+// Dimensions include final tags after defaults and overrides, without aliasing
+// the tag map. Explicit dimensions remain authoritative on a collision.
+func TestTagsBecomeResourceDimensions(t *testing.T) {
+	ct := bucketV2(t)
+	ct.ResourceDefaults = map[string]any{
+		"tags": map[string]any{"tenant": "default-tenant", "orgId": "${vars.orgId}"},
+	}
+	resource := ct.Resources["bucket"]
+	resource.Tags["tenant"] = "${vars.tenant}"
+	resource.Tags["endpointType"] = "interface"
+	resource.Dimensions["tenant"] = "dimension-tenant"
+	ct.Resources["bucket"] = resource
+	vars := bucketVars()
+	vars["orgId"], vars["tenant"] = "org-1", "tag-tenant"
+	rendered, err := Render(ct, "intent-1", vars, fakeTarget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := rendered[0]
+	for key, want := range map[string]any{"orgId": "org-1", "endpointType": "interface", "tenant": "dimension-tenant", "data-classification": "internal", "data_classification": "internal"} {
+		if got.Dimensions[key] != want {
+			t.Errorf("dimension %s = %v, want %v", key, got.Dimensions[key], want)
+		}
+	}
+	if got.Tags["tenant"] != "tag-tenant" {
+		t.Fatal("dimension changed the AWS tag")
+	}
+	got.Dimensions["orgId"] = "changed"
+	if got.Tags["orgId"] != "org-1" {
+		t.Fatal("dimensions alias tags")
+	}
+}

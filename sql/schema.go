@@ -8,3 +8,8 @@ import _ "embed"
 //
 //go:embed schema.sql
 var Schema string
+
+// IdempotencyUpgrade preserves existing intents while adding the uniqueness index.
+//
+//go:embed idempotency.sql
+var IdempotencyUpgrade string

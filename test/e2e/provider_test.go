@@ -51,7 +51,7 @@ func TestProviderAsItsOwnProgram(t *testing.T) {
 	eventually(t, "the intent to show that its provider is down", 10*time.Second, func() bool {
 		r := e.do(http.MethodGet, "/v1/intents/"+id, "")
 		errs = e.sql(`select errors from trellis.intents`)
-		return r.str("status") == "pending" && strings.Contains(errs, "PROVIDER_UNREACHABLE")
+		return r.str("status") == "provisioning" && strings.Contains(errs, "PROVIDER_UNREACHABLE")
 	})
 	if strings.Contains(errs, "127.0.0.1") {
 		t.Errorf("errors must not show addresses: %s", errs)
@@ -84,7 +84,7 @@ func TestSlowCreate(t *testing.T) {
 		t.Errorf("dependents must wait for the log bucket: %s resources", got)
 	}
 	eventually(t, "the intent to be ready", 40*time.Second, func() bool {
-		return e.do(http.MethodGet, "/v1/intents/"+id, "").body["ready"] == true
+		return e.do(http.MethodGet, "/v1/intents/"+id, "").str("status") == "ready"
 	})
 	if got := e.sql(`select count(*), bool_and(create_token = last_token) from fake_cloud.resources`); got != "3|t" {
 		t.Errorf("one resource each, asked about with the same token: %s", got)

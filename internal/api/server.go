@@ -226,6 +226,11 @@ func (s *Server) CreateIntent(ctx context.Context, req CreateIntentRequestObject
 			ErrorDetail{Field: "version", Message: "status is " + def.Status})
 	}
 
+	key, err := c.IdempotencyKey(request)
+	if err != nil {
+		return nil, err
+	}
+
 	// 5. Insert and commit to the graph, in one transaction. A
 	//    shared resource that exists with another configuration rolls it
 	//    back: 409. The unique indexes decide races: no lock, and 25
@@ -236,7 +241,7 @@ func (s *Server) CreateIntent(ctx context.Context, req CreateIntentRequestObject
 	}
 	for attempt := 0; attempt < 3; attempt++ {
 		row, conflict, err := s.writeAndCommit(ctx, true, func(q *store.Queries) (store.TrellisIntent, error) {
-			return q.InsertIntent(ctx, store.InsertIntentParams{Request: request, Dimensions: dims})
+			return q.InsertIntent(ctx, store.InsertIntentParams{Request: request, Dimensions: dims, IdempotencyKey: key})
 		})
 		if conflict != nil {
 			return CreateIntent409JSONResponse{ConflictJSONResponse(*conflict)}, nil
@@ -252,6 +257,14 @@ func (s *Server) CreateIntent(ctx context.Context, req CreateIntentRequestObject
 			return s.created(existing, c, false)
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return nil, err
+		}
+		if key != nil {
+			if _, err := s.q.GetLiveIntentByIdempotencyKey(ctx, store.GetLiveIntentByIdempotencyKeyParams{Definition: def.Name, IdempotencyKey: key}); err == nil {
+				return CreateIntent409JSONResponse{ConflictJSONResponse(newError(ErrorCodeIDEMPOTENCYCONFLICT,
+					"another live intent already exists for these uniqueness inputs; use the existing intent or delete it before creating another", nil))}, nil
+			} else if !errors.Is(err, pgx.ErrNoRows) {
+				return nil, err
+			}
 		}
 		taken, err := s.q.GetLiveIntentByTeamName(ctx, store.GetLiveIntentByTeamNameParams{Team: b.Team, Name: b.Name})
 		if err == nil {
@@ -443,13 +456,48 @@ func toIntent(row store.TrellisIntent, c *core.Contract) (Intent, error) {
 		o := row.Outputs
 		outputs = &o
 	}
+	status, message := intentProgress(row, errs)
 	return Intent{
 		Id: row.ID, Definition: row.Definition, Version: row.Version, Team: row.Team, Name: row.Name,
-		Vars: masked, Dimensions: storedDimensions(row.Dimensions), Status: IntentStatus(row.Status),
-		Generation: row.Generation, CompiledGeneration: row.CompiledGeneration, RealizedGeneration: row.RealizedGeneration,
-		Ready:   outputs != nil && row.Generation == row.CompiledGeneration && row.CompiledGeneration == row.RealizedGeneration,
-		Outputs: outputs, Errors: errs, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		Vars: masked, Status: status, Message: message,
+		Revision: row.Generation,
+		Outputs:  outputs, Errors: errs, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}, nil
+}
+
+// intentProgress translates internal reconciliation stages into customer-facing progress.
+func intentProgress(row store.TrellisIntent, errs []IntentError) (IntentStatus, string) {
+	status := IntentStatus(row.Status)
+	if status == IntentStatusPending || (status == IntentStatusReady && (row.Generation != row.CompiledGeneration || row.Generation != row.RealizedGeneration)) {
+		switch {
+		case row.CompiledGeneration < row.Generation:
+			status = IntentStatusPending
+		case row.Generation > 1:
+			status = IntentStatusUpdating
+		default:
+			status = IntentStatusProvisioning
+		}
+	}
+	messages := map[IntentStatus]string{
+		IntentStatusPending:      "Request accepted. Preparing your resources.",
+		IntentStatusProvisioning: "Creating your resources.",
+		IntentStatusUpdating:     "Applying your latest settings.",
+		IntentStatusReady:        "Your resources are ready.",
+		IntentStatusBlocked:      "Your request needs attention before it can continue.",
+		IntentStatusFailed:       "Your request could not be completed. Update the settings to continue.",
+		IntentStatusDeleting:     "Removing your resources.",
+		IntentStatusDeleted:      "Your resources have been removed.",
+	}
+	message := messages[status]
+	if len(errs) > 0 {
+		switch status {
+		case IntentStatusBlocked, IntentStatusFailed:
+			message = errs[0].Message
+		default:
+			message += " A temporary problem occurred; Trellis will retry automatically."
+		}
+	}
+	return status, message
 }
 
 func etag(generation int64) string { return `"` + strconv.FormatInt(generation, 10) + `"` }

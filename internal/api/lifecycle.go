@@ -137,12 +137,16 @@ func (s *Server) ReplaceIntent(ctx context.Context, req ReplaceIntentRequestObje
 	if err != nil {
 		return nil, err
 	}
+	key, err := c.IdempotencyKey(request)
+	if err != nil {
+		return nil, err
+	}
 	// Store and commit in one transaction. A conflict with a
 	// shared resource's owner, or re-keying a shared resource others use,
 	// rolls it back: 409.
 	updated, conflict, err := s.writeAndCommit(ctx, true, func(q *store.Queries) (store.TrellisIntent, error) {
 		return q.ReplaceIntentSpec(ctx, store.ReplaceIntentSpecParams{
-			ID: req.Id, ExpectedGeneration: row.Generation, Request: request, Dimensions: dims,
+			ID: req.Id, ExpectedGeneration: row.Generation, Request: request, Dimensions: dims, IdempotencyKey: key,
 		})
 	})
 	if conflict != nil {

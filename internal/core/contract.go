@@ -219,3 +219,33 @@ func (c *Contract) Dimensions(vars map[string]any) map[string]string {
 	}
 	return out
 }
+
+// IdempotencyKey returns the template-selected inputs from a prepared request.
+// The database scopes this object by definition, across versions and teams.
+func (c *Contract) IdempotencyKey(request []byte) ([]byte, error) {
+	raw, exists := c.VarsSchema["x-idempotency-keys"]
+	if !exists {
+		return nil, nil
+	}
+	keys, ok := raw.([]any)
+	if !ok || len(keys) == 0 {
+		return nil, fmt.Errorf("invalid idempotency keys in contract")
+	}
+	var req struct{ Vars map[string]any }
+	if err := json.Unmarshal(request, &req); err != nil {
+		return nil, err
+	}
+	key := map[string]any{}
+	for _, k := range keys {
+		name, ok := k.(string)
+		if !ok {
+			return nil, fmt.Errorf("invalid idempotency key name")
+		}
+		value, ok := req.Vars[name].(string)
+		if !ok {
+			return nil, fmt.Errorf("idempotency input %s must be a string", name)
+		}
+		key[name] = value
+	}
+	return EncodeJSON(key)
+}

@@ -11,7 +11,7 @@ It makes real resources, so use a sandbox account. Trellis never asks for your k
 1. In your account, have: subnets with `private` in their Name tag, a security group, and a hosted zone.
 2. Set your zone as the default of `zone_name` in `templates/interface-endpoint.yaml`. Do it before the first start: a published version can't change.
 3. `AWS_PROFILE=sandbox make up-aws`, with your own profile's name.
-4. Open http://localhost:8080/ and make an `interface-endpoint`.
+4. Open http://localhost:8080/ and make an `interface-endpoint`. Version 4 requires the tag inputs listed below.
 5. Delete the intent when you're done. `make down` stops Trellis, but leaves what it made in AWS.
 
 **An interface endpoint costs money for every hour it exists**, in each Availability Zone.
@@ -133,3 +133,13 @@ Users see a code and a plain message, never a name or an account number. AWS's o
 | `session.go` | Credentials, accounts and regions |
 | `errors.go` | What each AWS error means for Trellis |
 | `awstest/` | The stand-in for AWS |
+
+## Interface endpoint tag inputs
+
+Version 4 declares five required string inputs under `vars`: `environment`, `business_unit`, `tenant`, `orgId`, and `endpoint_type`. Each must contain 1–256 characters. They become endpoint tags with the same names, except `endpoint_type` maps to `endpointType`. The common tags are declared once in `resource_defaults.tags` and inherited by every managed resource. Providers apply them as AWS tags only to resource types that support tagging. The effective tags are automatically copied into resource dimensions, including for resources such as DNS record sets that cannot hold AWS tags. Query by tag names, for example `dimensions[orgId]` and `dimensions[endpointType]`. Explicit resource dimensions take precedence on a name collision. This does not automatically add tag inputs to intent dimensions. No top-level `tags` input is accepted.
+
+The template declares `idempotency_keys: [account, endpoint_type, orgId]`. Only one live intent with this key declaration can hold a given key per intent definition, across teams and regions. Account, orgId and endpoint_type cannot change on that intent; other tag inputs remain mutable. Exact retries return the existing intent; a different request holding the same key returns `409 IDEMPOTENCY_CONFLICT`. Deleting intents retain the key until deletion completes.
+
+The endpoint also keeps its generated `Name` tag and the provider's `trellis:node_id` ownership tag. Looked-up subnets, security groups and hosted zones are not tagged. Versions 1–3 retain their published contracts; versions 1 and 2 do not enforce the uniqueness rule. New requests default to version 4. Rebuilding with `make up-aws` applies an additive database upgrade and publishes the template without deleting existing intents.
+
+Tag-derived resource dimensions are stored when an intent is compiled. New intents and subsequent recompiles get them; previously compiled resources are not backfilled merely by restarting the service. Tags added directly by AWS or the provider (such as `trellis:node_id`) are not included.

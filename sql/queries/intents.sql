@@ -4,8 +4,8 @@
 -- Stores a prepared request. Returns no row when a live intent already has
 -- the same request hash or the same team and name: the caller then finds out
 -- which, without any lock.
-INSERT INTO trellis.intents (request, dimensions)
-VALUES (CAST(@request AS jsonb), CAST(@dimensions AS jsonb))
+INSERT INTO trellis.intents (request, dimensions, idempotency_key)
+VALUES (CAST(@request AS jsonb), CAST(@dimensions AS jsonb), CAST(sqlc.narg(idempotency_key) AS jsonb))
 ON CONFLICT DO NOTHING
 RETURNING *;
 
@@ -56,6 +56,7 @@ WHERE n.graph_id = s.graph_id AND n.node_id = s.node_id AND upper(n.version) = s
 -- read (If-Match). No row back: gone, deleting, or a stale If-Match.
 UPDATE trellis.intents
 SET request = CAST(@request AS jsonb), dimensions = CAST(@dimensions AS jsonb),
+    idempotency_key = CAST(sqlc.narg(idempotency_key) AS jsonb),
     generation = generation + 1, status = 'pending', errors = '[]', updated_at = now()
 WHERE id = @id AND generation = @expected_generation
   AND deleted_at IS NULL AND delete_requested_at IS NULL
@@ -77,7 +78,11 @@ FROM trellis.intents
 WHERE deleted_at IS NULL
   AND (sqlc.narg(definition)::text IS NULL OR definition = sqlc.narg(definition)::text)
   AND (sqlc.narg(team)::text IS NULL OR team = sqlc.narg(team)::text)
-  AND (sqlc.narg(statuses)::text[] IS NULL OR status = ANY(sqlc.narg(statuses)::text[]))
+  AND (sqlc.narg(statuses)::text[] IS NULL OR (CASE
+    WHEN status IN ('pending', 'ready') AND (status = 'pending' OR generation <> compiled_generation OR generation <> realized_generation)
+      THEN CASE WHEN compiled_generation < generation THEN 'pending'
+                WHEN generation > 1 THEN 'updating' ELSE 'provisioning' END
+    ELSE status END) = ANY(sqlc.narg(statuses)::text[]))
   AND dimensions @> CAST(@dimensions AS jsonb)
   AND (sqlc.narg(after)::uuid IS NULL OR id > sqlc.narg(after)::uuid)
 ORDER BY id
@@ -91,7 +96,11 @@ FROM trellis.intents
 WHERE deleted_at IS NULL
   AND (sqlc.narg(definition)::text IS NULL OR definition = sqlc.narg(definition)::text)
   AND (sqlc.narg(team)::text IS NULL OR team = sqlc.narg(team)::text)
-  AND (sqlc.narg(statuses)::text[] IS NULL OR status = ANY(sqlc.narg(statuses)::text[]))
+  AND (sqlc.narg(statuses)::text[] IS NULL OR (CASE
+    WHEN status IN ('pending', 'ready') AND (status = 'pending' OR generation <> compiled_generation OR generation <> realized_generation)
+      THEN CASE WHEN compiled_generation < generation THEN 'pending'
+                WHEN generation > 1 THEN 'updating' ELSE 'provisioning' END
+    ELSE status END) = ANY(sqlc.narg(statuses)::text[]))
   AND dimensions @> CAST(@dimensions AS jsonb)
   AND (sqlc.narg(after_id)::uuid IS NULL
        OR (updated_at, id) < (sqlc.narg(after_updated_at)::timestamptz, sqlc.narg(after_id)::uuid))
@@ -105,3 +114,8 @@ UPDATE trellis.intents
 SET compile_held_until = now(), updated_at = now()
 WHERE id = @intent_id AND compile_held_until IS NOT NULL
   AND compile_held_until < '9999-01-01'::timestamptz;
+
+-- name: GetLiveIntentByIdempotencyKey :one
+SELECT * FROM trellis.intents
+WHERE definition = @definition AND idempotency_key = CAST(@idempotency_key AS jsonb)
+  AND deleted_at IS NULL;

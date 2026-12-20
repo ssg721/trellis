@@ -49,6 +49,7 @@ type TrellisIntent struct {
 	Resolved              json.RawMessage
 	Errors                json.RawMessage
 	Dimensions            json.RawMessage
+	IdempotencyKey        json.RawMessage
 	DeleteRequestedAt     *time.Time
 	CompileHeldGeneration *int64
 	CompileHeldUntil      *time.Time

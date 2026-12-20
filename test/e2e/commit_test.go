@@ -13,7 +13,7 @@ func TestCommitInRequest(t *testing.T) {
 	e := start(t)
 	wantGen := func(r response, gen string) {
 		t.Helper()
-		for _, k := range []string{"generation", "compiled_generation"} {
+		for _, k := range []string{"revision"} {
 			if got := fmt.Sprint(r.body[k]); got != gen {
 				t.Fatalf("%s = %s, want %s: %s", k, got, gen, r.raw)
 			}
@@ -65,7 +65,7 @@ func TestCommitInRequestShowsCompileErrors(t *testing.T) {
 	if r.str("status") != "blocked" || strings.Join(intentErrors(r), ",") != "action_required/PLACEMENT_NOT_MAPPED" {
 		t.Fatalf("the 202 must show the held compile: %s", r.raw)
 	}
-	if got := fmt.Sprint(r.body["compiled_generation"]); got != "0" {
+	if got := e.sql(`select compiled_generation from trellis.intents where id = '` + r.str("id") + `'`); got != "0" {
 		t.Fatalf("compiled_generation = %s, want 0", got)
 	}
 	if got := e.sql(`select count(*) from trellis.node`); got != "0" {

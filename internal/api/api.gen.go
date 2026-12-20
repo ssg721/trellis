@@ -21,6 +21,7 @@ import (
 // Defines values for ErrorCode.
 const (
 	ErrorCodeDEFINITIONDEPRECATED   ErrorCode = "DEFINITION_DEPRECATED"
+	ErrorCodeIDEMPOTENCYCONFLICT    ErrorCode = "IDEMPOTENCY_CONFLICT"
 	ErrorCodeIMMUTABLEFIELD         ErrorCode = "IMMUTABLE_FIELD"
 	ErrorCodeINTENTDELETING         ErrorCode = "INTENT_DELETING"
 	ErrorCodeINTERNAL               ErrorCode = "INTERNAL"
@@ -38,6 +39,8 @@ const (
 func (e ErrorCode) Valid() bool {
 	switch e {
 	case ErrorCodeDEFINITIONDEPRECATED:
+		return true
+	case ErrorCodeIDEMPOTENCYCONFLICT:
 		return true
 	case ErrorCodeIMMUTABLEFIELD:
 		return true
@@ -128,11 +131,14 @@ func (e IntentSort) Valid() bool {
 
 // Defines values for IntentStatus.
 const (
-	IntentStatusBlocked  IntentStatus = "blocked"
-	IntentStatusDeleting IntentStatus = "deleting"
-	IntentStatusFailed   IntentStatus = "failed"
-	IntentStatusPending  IntentStatus = "pending"
-	IntentStatusReady    IntentStatus = "ready"
+	IntentStatusBlocked      IntentStatus = "blocked"
+	IntentStatusDeleted      IntentStatus = "deleted"
+	IntentStatusDeleting     IntentStatus = "deleting"
+	IntentStatusFailed       IntentStatus = "failed"
+	IntentStatusPending      IntentStatus = "pending"
+	IntentStatusProvisioning IntentStatus = "provisioning"
+	IntentStatusReady        IntentStatus = "ready"
+	IntentStatusUpdating     IntentStatus = "updating"
 )
 
 // Valid indicates whether the value is a known member of the IntentStatus enum.
@@ -140,13 +146,19 @@ func (e IntentStatus) Valid() bool {
 	switch e {
 	case IntentStatusBlocked:
 		return true
+	case IntentStatusDeleted:
+		return true
 	case IntentStatusDeleting:
 		return true
 	case IntentStatusFailed:
 		return true
 	case IntentStatusPending:
 		return true
+	case IntentStatusProvisioning:
+		return true
 	case IntentStatusReady:
+		return true
+	case IntentStatusUpdating:
 		return true
 	default:
 		return false
@@ -215,7 +227,7 @@ type CreateIntentRequest struct {
 	// types, teams and intent names.
 	Team Name `json:"team"`
 
-	// Vars The intent type's contract. Checked at runtime against the version's `vars` schema.
+	// Vars The template-defined inputs, including tag inputs. Checked against the version's vars schema; x-idempotency-keys lists inputs that must be unique together within this intent definition.
 	Vars json.RawMessage `json:"vars"`
 
 	// Version A version of an intent type.
@@ -277,27 +289,22 @@ type GraphNode struct {
 	Type     string `json:"type"`
 }
 
-// Intent An intent as stored. Never contains resolved targets, account IDs or resources.
+// Intent A request and its current progress. Inputs include defaults and mask secrets.
 type Intent struct {
-	// CompiledGeneration The latest spec written to the graph. Written by the compiler.
-	CompiledGeneration Generation `json:"compiled_generation"`
-	CreatedAt          time.Time  `json:"created_at"`
+	CreatedAt time.Time `json:"created_at"`
 
 	// Definition Lowercase letters, digits and `-`. Starts with a letter, ends with a
 	// letter or digit, at most 63 characters (a DNS label). Used for intent
 	// types, teams and intent names.
 	Definition Name `json:"definition"`
 
-	// Dimensions Queryable values, taken from vars the intent type marks as dimensions.
-	Dimensions map[string]string `json:"dimensions"`
-
 	// Errors Why the intent isn't ready, if its resources hit errors. Empty when
 	// there are none. Never names resources.
-	Errors []IntentError `json:"errors"`
+	Errors []IntentError      `json:"errors"`
+	Id     openapi_types.UUID `json:"id"`
 
-	// Generation The latest spec asked for. Written by the API.
-	Generation Generation         `json:"generation"`
-	Id         openapi_types.UUID `json:"id"`
+	// Message A plain-language explanation of the current progress or problem.
+	Message string `json:"message"`
 
 	// Name Lowercase letters, digits and `-`. Starts with a letter, ends with a
 	// letter or digit, at most 63 characters (a DNS label). Used for intent
@@ -307,12 +314,9 @@ type Intent struct {
 	// Outputs What the intent type returns, once ready. Null until then.
 	Outputs *json.RawMessage `json:"outputs"`
 
-	// Ready True when the three generations are equal and `outputs` is filled.
-	Ready bool `json:"ready"`
-
-	// RealizedGeneration The latest spec fully applied in the cloud. Written by the reconciler.
-	RealizedGeneration Generation   `json:"realized_generation"`
-	Status             IntentStatus `json:"status"`
+	// Revision Revision of the requested settings. Use ETag and If-Match for conditional updates.
+	Revision Generation   `json:"revision"`
+	Status   IntentStatus `json:"status"`
 
 	// Team Lowercase letters, digits and `-`. Starts with a letter, ends with a
 	// letter or digit, at most 63 characters (a DNS label). Used for intent

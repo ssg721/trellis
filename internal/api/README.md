@@ -61,3 +61,7 @@ Two requests with the same body at once still make one intent. The database deci
 ## Works with
 
 `store` (SQL), `core` (contracts and checks), and `compiler`, through the two-method `Compiler` interface (`Commit` and `Hold`). Handlers stay thin: the rules live in `core`, the SQL in `store`.
+
+Intent responses expose `revision` (the requested settings revision), `status`, and a plain-language `message`. Compilation and realization counters stay internal; `dimensions` and the redundant `ready` flag are omitted. Inputs with defaults and masked secrets remain in `vars`. Use ETag / If-Match for safe updates. Status is `pending` while preparing, `provisioning` during initial creation, or `updating` while applying later revisions; `ready`, `blocked`, `failed`, and `deleting` describe the outcome or next action. Deleted intents continue to return 404. Status filters use these same public values.
+
+Templates may declare `idempotency_keys` as a list of required, immutable, non-secret string vars. The published vars JSON Schema exposes that list as `x-idempotency-keys`. The API stores their values in a private key, with a database unique index scoped by intent definition and live rows. Exact repeats retain the existing 200 behavior; conflicting requests return `409 IDEMPOTENCY_CONFLICT`. Keys are held until deletion completes. Templates predating this declaration are unaffected.

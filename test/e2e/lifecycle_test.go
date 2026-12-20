@@ -28,7 +28,7 @@ func (e *env) waitGeneration(id string, gen int) response {
 	var r response
 	eventually(e.t, fmt.Sprintf("generation %d realised", gen), 15*time.Second, func() bool {
 		r = e.do(http.MethodGet, "/v1/intents/"+id, "")
-		return fmt.Sprint(r.body["realized_generation"]) == fmt.Sprint(gen) && r.body["ready"] == true
+		return fmt.Sprint(r.body["revision"]) == fmt.Sprint(gen) && r.str("status") == "ready"
 	})
 	return r
 }
@@ -62,14 +62,14 @@ func TestReplaceChangesOnlyTheChangedNode(t *testing.T) {
 	e.doWith(http.MethodPut, path, `"7"`, pairBody(7, 60).body()).wantError(t, http.StatusPreconditionFailed, "PRECONDITION_FAILED")
 
 	r := e.doWith(http.MethodPut, path, `"1"`, pairBody(7, 60).body()).want(t, http.StatusAccepted)
-	if r.header.Get("ETag") != `"2"` || r.str("status") != "pending" {
+	if r.header.Get("ETag") != `"2"` || r.str("status") != "updating" {
 		t.Fatalf("PUT: ETag %s status %s", r.header.Get("ETag"), r.str("status"))
 	}
 	// The old ETag is stale now.
 	e.doWith(http.MethodPut, path, `"1"`, pairBody(7, 90).body()).wantError(t, http.StatusPreconditionFailed, "PRECONDITION_FAILED")
 
 	g := e.waitGeneration(id, 2)
-	for _, k := range []string{"generation", "compiled_generation", "realized_generation"} {
+	for _, k := range []string{"revision"} {
 		if fmt.Sprint(g.body[k]) != "2" {
 			t.Errorf("%s = %v, want 2", k, g.body[k])
 		}
@@ -300,7 +300,7 @@ func TestListRecentFirst(t *testing.T) {
 	// A change moves an intent to the front.
 	e.doWith(http.MethodPut, "/v1/intents/"+ids["b"], `"1"`, body("b", 30)).want(t, http.StatusAccepted)
 	e.waitGeneration(ids["b"], 2)
-	if got := list("sort=recent&status=ready&status=pending&definition=s3-bucket", 2); got != "b,e,d,c,a" {
+	if got := list("sort=recent&status=ready&status=provisioning&status=updating&definition=s3-bucket", 2); got != "b,e,d,c,a" {
 		t.Errorf("after changing b: %s, want b,e,d,c,a", got)
 	}
 

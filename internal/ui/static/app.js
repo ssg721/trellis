@@ -21,7 +21,7 @@ const store = {
 
   readOpen(type) {
     const q = new URLSearchParams({ sort: 'recent', limit: '500' });
-    for (const s of ['pending', 'blocked', 'failed', 'deleting']) q.append('status', s);
+    for (const s of ['pending', 'provisioning', 'updating', 'blocked', 'failed', 'deleting']) q.append('status', s);
     if (type) q.set('definition', type);
     if (this.team) q.set('team', this.team);
     return api('GET', '/v1/intents?' + q);

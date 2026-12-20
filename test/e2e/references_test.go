@@ -104,7 +104,7 @@ func TestOutputChangeRedispatches(t *testing.T) {
 	eventually(t, "the intent's outputs to follow", 10*time.Second, func() bool {
 		r = e.do(http.MethodGet, "/v1/intents/"+id, "")
 		outs, _ := r.body["outputs"].(map[string]any)
-		return r.body["ready"] == true && outs["log_bucket_arn"] == "arn:fake:moved"
+		return r.str("status") == "ready" && outs["log_bucket_arn"] == "arn:fake:moved"
 	})
 	if after := spec(); after != before {
 		t.Errorf("no spec change, so nothing may be compiled: %s -> %s", before, after)

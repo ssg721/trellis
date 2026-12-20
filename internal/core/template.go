@@ -28,6 +28,7 @@ type Template struct {
 
 // Version is one version of a template.
 type Version struct {
+	IdempotencyKeys  []string                  `yaml:"idempotency_keys" json:"idempotency_keys,omitempty"`
 	Status           string                    `yaml:"status" json:"status,omitempty"`
 	Roles            map[string]string         `yaml:"roles" json:"roles,omitempty"`
 	Vars             map[string]map[string]any `yaml:"vars" json:"vars,omitempty"`
@@ -75,6 +76,7 @@ var trellisVarKeys = map[string]bool{
 
 var (
 	nameRE   = regexp.MustCompile(`^[a-z]([a-z0-9-]*[a-z0-9])?$`) // DNS label, as in the API spec
+	varRE    = regexp.MustCompile(`^[a-z][A-Za-z0-9_]*$`)         // input names may use camelCase
 	identRE  = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)            // var, role and resource names
 	statuses = map[string]int{"active": 1, "deprecated": 2, "retired": 3}
 	// compilerRE is a compiler's name and version, such as s3-buckets@1.
@@ -369,8 +371,8 @@ func (c *checker) contract(at string, v *Version) (map[string]any, map[string]an
 	for _, name := range sortedKeys(v.Vars) {
 		vat := at + ".vars." + name
 		attrs := v.Vars[name]
-		if !identRE.MatchString(name) {
-			c.addf("%s: var names are lowercase letters, digits and '_'", vat)
+		if !varRE.MatchString(name) {
+			c.addf("%s: var names start with a lowercase letter and contain letters, digits or '_'", vat)
 		}
 		s := map[string]any{}
 		for k, val := range attrs {
@@ -453,6 +455,28 @@ func (c *checker) contract(at string, v *Version) (map[string]any, map[string]an
 	vars := map[string]any{
 		"type": "object", "additionalProperties": false,
 		"required": required, "properties": props,
+	}
+
+	if len(v.IdempotencyKeys) > 0 {
+		seen := map[string]bool{}
+		for _, key := range v.IdempotencyKeys {
+			attrs, exists := v.Vars[key]
+			if !exists || seen[key] {
+				c.addf("%s.idempotency_keys: %q must name a distinct input var", at, key)
+				continue
+			}
+			seen[key] = true
+			if attrs["secret"] == true || attrs["type"] != "string" || attrs["required"] == false {
+				c.addf("%s.idempotency_keys: %q must be a non-secret required string", at, key)
+			}
+			if _, hasDefault := attrs["default"]; hasDefault && attrs["required"] != true {
+				c.addf("%s.idempotency_keys: %q must be required", at, key)
+			}
+			if attrs["immutable"] != true {
+				c.addf("%s.idempotency_keys: %q must be immutable", at, key)
+			}
+		}
+		vars["x-idempotency-keys"] = v.IdempotencyKeys
 	}
 
 	// Outputs: an output that is exactly one var reference has that var's type.
