@@ -63,7 +63,7 @@ A template can look up these types by name. Nothing is ever changed on them.
 - **A new subnet doesn't move an endpoint.** In each zone, the subnet in use stays while it still matches.
 - **Nothing found** is `blocked`, with a code that says what is missing. Trellis looks again every 30 minutes, or when you press Retry.
 
-To add a type, write a function in `lookup.go` and list it in `lookups`.
+To add a type, see [How the code is laid out](#how-the-code-is-laid-out).
 
 ## Interface endpoints
 
@@ -98,13 +98,36 @@ record:
 | **Use `HostedZoneId`** | `HostedZoneName` is refused |
 | **Changing the name or type** | Refused: `REPLACE_NOT_SUPPORTED` |
 
-## A handler of its own for another type
+## How the code is laid out
 
-Only when Cloud Control doesn't cover a type.
+One package per AWS service. The provider itself only signs in, picks who does the work, and classifies errors.
 
-1. Write the four calls of `handler` (`aws.go`): create, update, read and delete. `dnsrecord.go` is the example.
-2. Add the type to `handlers`.
-3. Test it with `providertest.Contract`.
+```
+aws            Apply, Read, Delete, Lookup
+├── services.go     which type goes to which package
+├── cloudcontrol/   makes every type without a handler of its own
+├── route53/        makes DNS records, finds hosted zones
+├── ec2/            finds subnets and security groups
+├── internal/       shared: error meanings, properties as JSON, lookup answers
+└── awstest/        the stand-in for AWS
+```
+
+| Interface (`services.go`) | Calls | Done by |
+|---|---|---|
+| `handler` | `Create`, `Update`, `Read`, `Delete` | `cloudcontrol.Handler`, `route53.Records` |
+| `finder` | `Find` | `ec2.Subnets`, `ec2.SecurityGroups`, `route53.Zones` |
+
+**The rules,** checked by `TestServicesStandApart`:
+
+- A service's package calls only its own AWS API, and never imports another service's.
+- `cloudcontrol` has no code for any single type. What one type needs extra is given to it in `services.go`.
+
+**To add a service:**
+
+1. Make a package for it, with a `handler`, a `finder` or both. `route53` is the example. Write a `handler` only when Cloud Control doesn't cover the type.
+2. List its error codes in `Codes`.
+3. Add it to `connect` and `newClassifier` in `services.go`, and to `TestServicesStandApart`.
+4. Test a `handler` with `providertest.Contract`.
 
 ## Several accounts
 
@@ -119,20 +142,6 @@ Users see a code and a plain message, never a name or an account number. AWS's o
 - **Changing what can only be chosen at creation**, such as an endpoint's service: `REPLACE_NOT_SUPPORTED`.
 - **Secrets.** A var like `vault:…` reaches AWS as it is.
 - **Types Cloud Control doesn't cover**, or whose tags aren't shown when read.
-
-## The files
-
-| File | Holds |
-|---|---|
-| `aws.go` | Apply, read and delete, and which handler does each type |
-| `cloudcontrol.go` | The handler for most types |
-| `dnsrecord.go` | The handler for DNS records |
-| `lookup.go` | Finding subnets, security groups and hosted zones |
-| `state.go` | What to send: the wanted state, the difference, the tags |
-| `type.go` | What AWS's schema says about a type |
-| `session.go` | Credentials, accounts and regions |
-| `errors.go` | What each AWS error means for Trellis |
-| `awstest/` | The stand-in for AWS |
 
 ## Interface endpoint tag inputs
 

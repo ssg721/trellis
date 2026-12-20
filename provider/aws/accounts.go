@@ -10,38 +10,29 @@ import (
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
-	"github.com/aws/aws-sdk-go-v2/service/cloudcontrol"
-	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
-	"github.com/aws/aws-sdk-go-v2/service/ec2"
-	"github.com/aws/aws-sdk-go-v2/service/route53"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
+
+	"github.com/ssg721/trellis/provider/aws/cloudcontrol"
+	"github.com/ssg721/trellis/provider/aws/internal/awserr"
 )
 
-// session is AWS in one account and region.
-type session struct {
-	cloud *cloudcontrol.Client
-	types *cloudformation.Client
-	dns   *route53.Client
-	ec2   *ec2.Client
-
-	account string
+// accounts is where the provider is signed in: the services of each account
+// and region it has worked in.
+type accounts struct {
+	role    string
+	schemas *cloudcontrol.Schemas
+	mu      sync.Mutex
+	open    map[string]*services
 }
 
-// sessions keeps one session per account and region.
-type sessions struct {
-	role string
-	mu   sync.Mutex
-	open map[string]*session
+func newAccounts(opts Options) *accounts {
+	return &accounts{role: opts.RoleARN, schemas: cloudcontrol.NewSchemas(), open: map[string]*services{}}
 }
 
-func newSessions(opts Options) *sessions {
-	return &sessions{role: opts.RoleARN, open: map[string]*session{}}
-}
-
-// get returns the session for a target. A new one first checks that the
+// get returns the services at a target. The first time, it checks that the
 // credentials are for the target's account, so a wrong profile can't make
 // resources in the wrong place.
-func (s *sessions) get(ctx context.Context, target map[string]any) (*session, error) {
+func (a *accounts) get(ctx context.Context, target map[string]any) (*services, error) {
 	account, _ := target["account"].(string)
 	region, _ := target["region"].(string)
 	if account == "" || region == "" {
@@ -51,23 +42,23 @@ func (s *sessions) get(ctx context.Context, target map[string]any) (*session, er
 		region = "us-east-1" // where AWS serves its global resources
 	}
 	key := account + "/" + region
-	s.mu.Lock()
-	open := s.open[key]
-	s.mu.Unlock()
+	a.mu.Lock()
+	open := a.open[key]
+	a.mu.Unlock()
 	if open != nil {
 		return open, nil
 	}
 
 	cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(region))
 	if err != nil {
-		return nil, errors.Join(errCredentials, err)
+		return nil, errors.Join(awserr.ErrCredentials, err)
 	}
-	if s.role != "" {
-		arn := strings.ReplaceAll(s.role, "{account}", account)
+	if a.role != "" {
+		arn := strings.ReplaceAll(a.role, "{account}", account)
 		cfg.Credentials = awssdk.NewCredentialsCache(stscreds.NewAssumeRoleProvider(sts.NewFromConfig(cfg), arn))
 	}
 	if _, err := cfg.Credentials.Retrieve(ctx); err != nil {
-		return nil, errors.Join(errCredentials, err)
+		return nil, errors.Join(awserr.ErrCredentials, err)
 	}
 	me, err := sts.NewFromConfig(cfg).GetCallerIdentity(ctx, &sts.GetCallerIdentityInput{})
 	if err != nil {
@@ -76,10 +67,11 @@ func (s *sessions) get(ctx context.Context, target map[string]any) (*session, er
 	if got := awssdk.ToString(me.Account); got != account {
 		return nil, errors.Join(errWrongAccount, fmt.Errorf("signed in to %s, want %s", got, account))
 	}
-	open = &session{cloud: cloudcontrol.NewFromConfig(cfg), types: cloudformation.NewFromConfig(cfg), dns: route53.NewFromConfig(cfg),
-		ec2: ec2.NewFromConfig(cfg), account: account}
-	s.mu.Lock()
-	s.open[key] = open
-	s.mu.Unlock()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if open = a.open[key]; open == nil { // another call may have been quicker
+		open = connect(cfg, account, a.schemas)
+		a.open[key] = open
+	}
 	return open, nil
 }

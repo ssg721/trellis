@@ -1,4 +1,4 @@
-package aws
+package cloudcontrol
 
 import (
 	"context"
@@ -24,15 +24,16 @@ type resourceType struct {
 	tagsAsMap  bool   // {"k": "v"}, not [{"Key": "k", "Value": "v"}]
 }
 
-// typeCache reads each type's schema once.
-type typeCache struct {
+// Schemas reads each type's schema once. All accounts share it.
+type Schemas struct {
 	mu    sync.Mutex
 	known map[string]*resourceType
 }
 
-func newTypeCache() *typeCache { return &typeCache{known: map[string]*resourceType{}} }
+// NewSchemas returns an empty cache.
+func NewSchemas() *Schemas { return &Schemas{known: map[string]*resourceType{}} }
 
-func (c *typeCache) get(ctx context.Context, cf *cloudformation.Client, name string) (*resourceType, error) {
+func (c *Schemas) get(ctx context.Context, cf *cloudformation.Client, name string) (*resourceType, error) {
 	c.mu.Lock()
 	t := c.known[name]
 	c.mu.Unlock()

@@ -1,12 +1,12 @@
-// Package aws is the provider for AWS. It uses Cloud Control, AWS's one API
-// for most resource types, so a new type needs no code here: what differs
-// between types (where tags go, what identifies a resource, what can't
-// change) is read from AWS's own schema of the type. A few types have a
-// handler of their own (handlers).
+// Package aws is the provider for AWS. It signs in where a resource belongs,
+// picks what does the work, and classifies errors. The work itself is in one
+// package per AWS service:
 //
-// It only touches what is its own. Every resource it makes is tagged
-// trellis:node_id, where the type has tags. One that exists without that tag
-// is never taken over, changed or deleted: the call stops with a clear error.
+//	cloudcontrol   makes most types, through AWS's one API for them
+//	route53        makes DNS records, finds hosted zones
+//	ec2            finds subnets and security groups
+//
+// services.go says which type goes where.
 package aws
 
 import (
@@ -15,14 +15,14 @@ import (
 	"log/slog"
 
 	"github.com/ssg721/trellis/provider"
+	"github.com/ssg721/trellis/provider/aws/internal/awserr"
 )
 
 // Provider is the AWS provider.
 type Provider struct {
-	sessions *sessions
-	types    *typeCache
-	changes  *changes
-	log      *slog.Logger
+	accounts   *accounts
+	classifier *awserr.Classifier
+	log        *slog.Logger
 }
 
 var _ provider.Provider = (*Provider)(nil)
@@ -38,37 +38,16 @@ type Options struct {
 
 // New returns an AWS provider. It calls AWS only when it is asked to.
 func New(opts Options, log *slog.Logger) *Provider {
-	return &Provider{sessions: newSessions(opts), types: newTypeCache(), changes: newChanges(), log: log}
-}
-
-// handler does one request on one resource type.
-type handler interface {
-	create(ctx context.Context) (provider.Result, error)
-	update(ctx context.Context, id string) (provider.Result, error)
-	read(ctx context.Context, id string) (provider.Result, error)
-	delete(ctx context.Context, id string) (provider.Result, error)
-}
-
-// handlers are the types that don't go through Cloud Control, because it
-// doesn't cover them.
-var handlers = map[string]func(*Provider, *session, provider.Request) handler{
-	"AWS::Route53::RecordSet": newDNSRecord,
+	return &Provider{accounts: newAccounts(opts), classifier: newClassifier(), log: log}
 }
 
 // handler returns what handles the request, signed in where it belongs.
 func (p *Provider) handler(ctx context.Context, req provider.Request) (handler, error) {
-	s, err := p.sessions.get(ctx, req.Target)
+	s, err := p.accounts.get(ctx, req.Target)
 	if err != nil {
 		return nil, err
 	}
-	if custom, ok := handlers[req.Type]; ok {
-		return custom(p, s, req), nil
-	}
-	typ, err := p.types.get(ctx, s.types, req.Type)
-	if err != nil {
-		return nil, err
-	}
-	return &cloudControl{Request: req, cloud: s.cloud, typ: typ}, nil
+	return s.handler(req.Type), nil
 }
 
 // explain turns any error into a classified one. AWS's own words can name
@@ -77,8 +56,8 @@ func (p *Provider) explain(req provider.Request, err error) error {
 	if err == nil || errors.Is(err, provider.ErrNotFound) || errors.Is(err, context.Canceled) {
 		return err
 	}
-	pe := classify(err)
-	if req.Repeat && !certain(err, pe) {
+	pe := p.classifier.Classify(err)
+	if req.Repeat && !awserr.Certain(err, pe) {
 		pe.Unsettled = true // this call failed, but an earlier one may still work out
 	}
 	p.log.Warn("aws call failed", "node", req.NodeID, "type", req.Type, "operation", req.Operation, "code", pe.Code, "class", pe.Class, "err", err)
@@ -93,9 +72,9 @@ func (p *Provider) Apply(ctx context.Context, req provider.Request) (provider.Re
 	}
 	var res provider.Result
 	if req.ExternalID == "" {
-		res, err = h.create(ctx)
+		res, err = h.Create(ctx, req)
 	} else {
-		res, err = h.update(ctx, req.ExternalID)
+		res, err = h.Update(ctx, req)
 	}
 	return res, p.explain(req, err)
 }
@@ -109,7 +88,7 @@ func (p *Provider) Read(ctx context.Context, req provider.Request) (provider.Res
 	if err != nil {
 		return provider.Result{}, p.explain(req, err)
 	}
-	res, err := h.read(ctx, req.ExternalID)
+	res, err := h.Read(ctx, req)
 	return res, p.explain(req, err)
 }
 
@@ -122,9 +101,23 @@ func (p *Provider) Delete(ctx context.Context, req provider.Request) (provider.R
 	if err != nil {
 		return provider.Result{}, p.explain(req, err)
 	}
-	res, err := h.delete(ctx, req.ExternalID)
+	res, err := h.Delete(ctx, req)
 	if errors.Is(err, provider.ErrNotFound) {
 		return provider.Result{}, nil // already gone
 	}
+	return res, p.explain(req, err)
+}
+
+// Lookup finds what already exists.
+func (p *Provider) Lookup(ctx context.Context, req provider.Request) (provider.Result, error) {
+	s, err := p.accounts.get(ctx, req.Target)
+	if err != nil {
+		return provider.Result{}, p.explain(req, err)
+	}
+	f, err := s.finder(req.Type)
+	if err != nil {
+		return provider.Result{}, p.explain(req, err)
+	}
+	res, err := f.Find(ctx, req)
 	return res, p.explain(req, err)
 }
