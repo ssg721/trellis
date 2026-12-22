@@ -1,9 +1,9 @@
 # Build, test and check the Trellis programs. Standard Go tooling only;
 # the code generators are pinned as tools in go.mod.
 
-PROGRAMS := trellis-api trellis-compiler trellis-reconciler trellis-template trellis-db trellis-provider-fake trellis-provider-aws
+PROGRAMS := trellis-api trellis-compiler trellis-reconciler trellis-template trellis-db trellis-provider-fake trellis-provider-aws trellis-provider-azure
 
-.PHONY: gen gen-check build test e2e vet fmt-check lint run db db-reset templates up up-aws down
+.PHONY: gen gen-check build test e2e vet fmt-check lint run db db-reset templates up up-aws up-azure down
 
 # Settings for make run, db and db-reset. Override like: make run ADDR=:9090
 DB_URL ?= $(or $(TRELLIS_DB_URL),postgres://localhost:5432/trellis)
@@ -100,7 +100,14 @@ up-aws:
 	$(COMPOSE_AWS) up --build -d --wait api reconciler provider compiler
 	@echo "Trellis is running against AWS: open http://localhost:$${PORT:-8080}/  (make down stops it; what it made in AWS stays)"
 
-# Stops either. Intents are kept; add -v to a docker compose down to drop them.
+# The same against real Azure, signed in as a service principal (AZURE_CLIENT_ID).
+COMPOSE_AZURE := docker compose -f compose.yaml -f compose.azure.yaml
+up-azure:
+	$(COMPOSE_AZURE) up --build -d --wait api reconciler provider compiler
+	@echo "Trellis is running against Azure: open http://localhost:$${PORT:-8080}/  (make down stops it; what it made in Azure stays)"
+
+# Stops any of them. Intents are kept; add -v to a docker compose down to drop them.
 down:
 	docker compose down
 	@$(COMPOSE_AWS) down
+	@$(COMPOSE_AZURE) down

@@ -6,7 +6,7 @@ A team sends an **intent**: "payments needs these buckets". Trellis works out wh
 
 It runs on Postgres and a few small programs.
 
-> **Status:** works end to end against a fake cloud. The AWS provider is written, and tested against a stand-in for AWS, not yet a real account. **There is no login yet:** anyone who can reach the API can act for any team, so run it only where you trust everyone. [What's built](#whats-built).
+> **Status:** works end to end against a fake cloud. The AWS and Azure providers are written, and tested against stand-ins for those clouds, not yet real accounts. **There is no login yet:** anyone who can reach the API can act for any team, so run it only where you trust everyone. [What's built](#whats-built).
 
 ## Why it exists
 
@@ -96,7 +96,7 @@ Everything above Postgres happens inside the request. Everything below runs in t
 make up        # everything, with a fake cloud. make down stops it
 ```
 
-Then open **http://localhost:8080/**: a page to create intents, follow their status, edit, retry and delete them. Each program runs in its own container, with its own memory limit. Intents are kept between runs. For a real AWS sandbox account, see [provider/aws/README.md](provider/aws/README.md) (`make up-aws`).
+Then open **http://localhost:8080/**: a page to create intents, follow their status, edit, retry and delete them. Each program runs in its own container, with its own memory limit. Intents are kept between runs. For a real AWS sandbox account, see [provider/aws/README.md](provider/aws/README.md) (`make up-aws`). For Azure, see [provider/azure/README.md](provider/azure/README.md) (`make up-azure`).
 
 **Without Docker**, for working on the code. Needs Go 1.26 and a running Postgres 16 (Homebrew, Postgres.app or Docker; its command-line tools aren't needed). By default Trellis uses the database `trellis` at `localhost:5432` as your user, and creates it if it's missing.
 
@@ -108,7 +108,7 @@ make run
 
 | Command | Does |
 |---|---|
-| `make up`, `make up-aws`, `make down` | Everything in Docker: with the fake cloud, with AWS, stop |
+| `make up`, `make up-aws`, `make up-azure`, `make down` | Everything in Docker: with the fake cloud, with AWS, with Azure, stop |
 | `make run` | Build, set up the database if needed, start everything |
 | `make db` | Only set up the database (never deletes anything) |
 | `make db-reset` | Start from an empty database: drops every intent and resource |
@@ -137,8 +137,9 @@ No Postgres yet? `docker run -d --name trellis-pg -p 5432:5432 -e POSTGRES_USER=
 | `cmd/` | The programs: API, compiler, reconciler, the providers, template tool, database setup |
 | `internal/` | The engine, [explained here](internal/README.md) |
 | `provider/` | The clouds, separate from the engine, [explained here](provider/README.md) |
-| `compose.yaml`, `compose.aws.yaml`, `Dockerfile` | Everything in Docker |
+| `compose.yaml`, `compose.aws.yaml`, `compose.azure.yaml`, `Dockerfile` | Everything in Docker |
 | `templates/` | Intent templates: `interface-endpoint` |
+| `examples/azure/` | An intent template for Azure: `storage-account` |
 | `api/openapi.yaml`, `sql/` | The API spec, the schema and the queries |
 | `test/e2e/`, `test/intents/` | The exit checks, and the intent types only they use |
 

@@ -6,6 +6,7 @@
 engine (internal/)                     provider/
 reconciler ── one resource at a time ──> fake   a pretend cloud
                                          aws    real AWS
+                                         azure  real Azure
 ```
 
 A provider is told about one resource: its type, where it goes and its properties. It never sees teams, intents, templates or who shares what.
@@ -15,6 +16,7 @@ A provider is told about one resource: its type, where it goes and its propertie
 | `provider.go` | The contract: four calls, the request, the result and the errors |
 | [`fake`](fake/README.md) | A pretend cloud, for development and tests |
 | [`aws`](aws/README.md) | AWS, through Cloud Control |
+| [`azure`](azure/README.md) | Azure, through Azure Resource Manager |
 | `httpapi` | The same contract over HTTP, so a provider can be its own program |
 | `providertest` | A check that every provider must pass |
 
@@ -42,7 +44,7 @@ type Provider interface {
 An error with no class counts as `transient`.
 
 4. **Say if you don't know.** If the work may still happen (the answer was lost), set `Unsettled`. The same call then comes again, with the same token and `Repeat` set, before anything else happens to the resource.
-5. **Touch only your own.** Tag what you make with `trellis:node_id`. If something without that tag is in the way, stop.
+5. **Touch only your own.** Tag what you make with `trellis:node_id`, or the nearest name the cloud allows. If something without that tag is in the way, stop.
 
 ## Two ways to run one
 
@@ -51,7 +53,7 @@ An error with no class counts as `transient`.
 | How | Compiled into `trellis-reconciler` | Served over HTTP next to it |
 | Good for | Your laptop: nothing extra to start | Its own memory and CPU limits, cloud credentials and releases |
 | Which | The fake, when nothing is set | Any, with `TRELLIS_PROVIDERS=aws=http://127.0.0.1:9100` |
-| Used by | `make run` | `make up` (the fake), `make up-aws` (AWS) |
+| Used by | `make run` | `make up` (the fake), `make up-aws` (AWS), `make up-azure` (Azure) |
 
 The provider's code is the same either way. If a sidecar is down, its resources wait and the intent shows `PROVIDER_UNREACHABLE`; they carry on when it's back.
 

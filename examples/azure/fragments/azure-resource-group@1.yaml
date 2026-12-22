@@ -1,0 +1,35 @@
+# azure/resource-group@1: the caller names the subscription, the resource
+# group and the location. The group must exist, unless the template makes it.
+# Templates import it pinned: imports: [azure/resource-group@1].
+#
+# What a team may name is still limited: by the team's allowlist in Trellis
+# (team_targets), and by what the Azure provider's credentials can reach.
+schema: trellis/fragment@1
+name: azure/resource-group
+version: 1
+owners: [platform]
+
+vars:
+  subscription:
+    type: string
+    pattern: '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+    immutable: true
+    dimension: true
+    title: Azure subscription id
+  resource_group:
+    type: string
+    pattern: '^[A-Za-z0-9_-]{1,90}$'
+    immutable: true
+    dimension: true
+    title: Resource group
+  location:
+    type: string
+    pattern: '^[a-z0-9]+$'
+    immutable: true
+    dimension: true
+    title: Azure location, such as eastus
+
+# The vars are the target, as they are.
+placement:
+  resolver: trellis/direct@1
+  vars: [subscription, resource_group, location]

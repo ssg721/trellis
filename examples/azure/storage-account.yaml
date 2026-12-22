@@ -1,0 +1,56 @@
+# storage-account: a storage account with one private blob container.
+#
+# A resource's properties are the resource as an ARM template has it, without
+# type and apiVersion: those are in Trellis's own type. Azure's reference
+# lists them for every type: https://learn.microsoft.com/azure/templates
+schema: trellis/template@1
+name: storage-account
+owners: [platform]
+graph_type: azure
+imports: [azure/resource-group@1]
+
+versions:
+  1:
+    status: active
+    roles: { default: azure }
+    vars:
+      account_name:
+        type: string
+        pattern: '^[a-z0-9]{3,24}$'
+        immutable: true
+        title: Name of the storage account, unique in all of Azure
+      container_name:
+        type: string
+        pattern: '^[a-z0-9](-?[a-z0-9]){2,62}$'
+        immutable: true
+        title: Name of the blob container
+      redundancy:
+        type: string
+        enum: [Standard_LRS, Standard_ZRS, Standard_GRS]
+        default: Standard_LRS
+        title: How many copies Azure keeps, and where
+
+    resources:
+      account:
+        type: Microsoft.Storage/storageAccounts@2023-05-01
+        stateful: true
+        properties:
+          name: "${vars.account_name}"
+          location: "${vars.location}"
+          kind: StorageV2
+          sku: { name: "${vars.redundancy}" }
+          properties:
+            allowBlobPublicAccess: false
+            minimumTlsVersion: TLS1_2
+            supportsHttpsTrafficOnly: true
+      container:
+        type: Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01
+        stateful: true
+        properties:
+          name: "${account.name}/default/${vars.container_name}" # a child's name has its parents' in it
+          properties: { publicAccess: None }
+
+    outputs:
+      account_id: "${account.id}"
+      container_id: "${container.id}"
+      endpoints: "${account.primaryEndpoints}"

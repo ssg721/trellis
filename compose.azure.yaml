@@ -1,0 +1,33 @@
+# Real Azure: make up-azure (or docker compose -f compose.yaml -f compose.azure.yaml up --build)
+#
+# It makes real resources, which can cost money. Use a sandbox subscription.
+# Its database is apart from the pretend cloud's.
+name: trellis-azure
+
+services:
+  # Publishes the Azure example instead of the AWS templates.
+  setup:
+    command: sh -c 'trellis-db setup && trellis-template load examples/azure/*.yaml'
+    volumes:
+      - ./examples/azure:/trellis/examples/azure:ro
+
+  reconciler:
+    environment:
+      TRELLIS_PROVIDERS: "azure=http://provider:9100"
+
+  provider:
+    command: trellis-provider-azure
+    environment: !override
+      TRELLIS_PROVIDER_ADDR: ":9100"
+      GOMEMLIMIT: 225MiB
+      # A service principal. The image has no Azure CLI, so az login isn't seen.
+      AZURE_TOKEN_CREDENTIALS: EnvironmentCredential
+      AZURE_TENANT_ID:
+      AZURE_CLIENT_ID:
+      AZURE_CLIENT_SECRET:
+      # For a cloud other than the public one: both addresses.
+      TRELLIS_AZURE_ENDPOINT:
+      AZURE_AUTHORITY_HOST:
+    # Only the reconciler can reach it, and it can't reach the database.
+    networks: !override [cloud]
+    depends_on: !reset {}
